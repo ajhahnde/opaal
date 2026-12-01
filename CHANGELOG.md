@@ -4,6 +4,11 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Project TOML documents and `std::data::toml_decode` accept TOML 1.1 syntax,
+  including multiline inline tables and trailing commas in inline tables.
+
 ## [1.11.0]
 
 ### Added
