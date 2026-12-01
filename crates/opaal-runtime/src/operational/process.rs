@@ -190,7 +190,7 @@ pub fn verify_retained_executable(
             "locked executable exceeds its byte limit",
         ));
     }
-    if format!("sha256:{:x}", hash.finalize()) != tool.digest() {
+    if integrity::render_sha256(hash.finalize()) != tool.digest() {
         return Err(ModuleError::invalid(
             "PROCESS003",
             "locked executable digest changed",

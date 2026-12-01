@@ -6,7 +6,7 @@ use std::os::unix::fs::FileExt;
 use opaal_platform::operational::OperationalAdapter;
 use sha2::{Digest, Sha256};
 
-use super::{LockedTool, MAX_TOOL_EXECUTABLE_BYTES, ModuleError, ToolLock};
+use super::{LockedTool, MAX_TOOL_EXECUTABLE_BYTES, ModuleError, ToolLock, integrity};
 
 pub(crate) fn validate_arguments<S: AsRef<str>>(
     lock: &ToolLock,
@@ -90,7 +90,7 @@ fn hash_snapshot(
         total = next;
     }
     poll()?;
-    Ok((total, format!("sha256:{:x}", hash.finalize())))
+    Ok((total, integrity::render_sha256(hash.finalize())))
 }
 
 fn validate_image_file(
@@ -314,7 +314,7 @@ mod tests {
             "/../../tests/golden/controlled-external-tools/image-cases.json"
         ));
         let inventory: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        let inventory_digest = format!("sha256:{:x}", Sha256::digest(bytes));
+        let inventory_digest = integrity::sha256(bytes);
         let host = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
             ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
@@ -519,7 +519,7 @@ mod tests {
         }
         let (hashed_length, digest) = hash_snapshot(&file, &|| Ok(())).unwrap();
         assert_eq!(hashed_length, length);
-        assert_eq!(digest, format!("sha256:{:x}", expected.finalize()));
+        assert_eq!(digest, integrity::render_sha256(expected.finalize()));
         validate_image_file(&file, hashed_length, &|| Ok(())).unwrap();
 
         file.set_len(u64::try_from(length + 1).unwrap()).unwrap();

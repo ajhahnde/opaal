@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use unicode_normalization::UnicodeNormalization as _;
 
+use crate::operational::integrity;
+
 /// Maximum encoded bytes in a check, plan, or audit artifact.
 pub const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum encoded bytes in one audit artifact.
@@ -144,7 +146,7 @@ fn validate_standard_host(value: &Value) -> Result<(), WorkflowArtifactError> {
 /// SHA-256 identity of exact bytes in the persisted artifact spelling.
 #[must_use]
 pub fn digest_bytes(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    integrity::sha256(bytes)
 }
 
 /// Canonical JSON representation of one supported-host native path.
@@ -3866,7 +3868,7 @@ impl Write for DigestWriter {
 fn digest_object(object: &Map<String, Value>) -> Result<String, WorkflowArtifactError> {
     let mut writer = DigestWriter(Sha256::new());
     write_canonical_object(object, false, &mut writer)?;
-    Ok(format!("sha256:{:x}", writer.0.finalize()))
+    Ok(integrity::render_sha256(writer.0.finalize()))
 }
 
 fn digest_object_without_digest(
@@ -3874,7 +3876,7 @@ fn digest_object_without_digest(
 ) -> Result<String, WorkflowArtifactError> {
     let mut writer = DigestWriter(Sha256::new());
     write_canonical_object(object, true, &mut writer)?;
-    Ok(format!("sha256:{:x}", writer.0.finalize()))
+    Ok(integrity::render_sha256(writer.0.finalize()))
 }
 
 fn validate_depth(value: &Value, depth: usize) -> Result<(), WorkflowArtifactError> {
