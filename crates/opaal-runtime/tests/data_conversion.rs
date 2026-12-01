@@ -252,6 +252,19 @@ fn codec_errors_remain_catchable_and_rethrow_preserves_the_call_span() {
 }
 
 #[test]
+fn toml_decode_requires_a_document_and_rejects_duplicate_keys() {
+    let decoded = data::toml_decode(b"item = {\n  enabled = true,\n}\n").unwrap();
+    assert_eq!(
+        data::get(&decoded, &["item", "enabled"]),
+        Ok(&Value::Bool(true))
+    );
+
+    for input in [b"42".as_slice(), b"item = 1\nitem = 2\n"] {
+        assert_eq!(data::toml_decode(input).unwrap_err().code(), "DATA003");
+    }
+}
+
+#[test]
 fn released_codec_values_bytes_and_dynamic_errors_are_unchanged() {
     for bytes in [
         b"z=2\na={value=true}\n".as_slice(),

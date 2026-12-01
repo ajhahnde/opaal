@@ -16,10 +16,10 @@ pub fn toml_decode(bytes: &[u8]) -> Result<Value, ModuleError> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|error| ModuleError::invalid("DATA002", format!("TOML is not UTF-8: {error}")))?;
-    let value = text
-        .parse::<toml::Value>()
+    let table = text
+        .parse::<toml::Table>()
         .map_err(|error| ModuleError::invalid("DATA003", format!("invalid TOML: {error}")))?;
-    from_toml(value, 1)
+    from_toml(toml::Value::Table(table), 1)
 }
 
 fn from_toml(value: toml::Value, depth: usize) -> Result<Value, ModuleError> {

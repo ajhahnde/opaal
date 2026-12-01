@@ -5541,7 +5541,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/data_conversion.rs",
-      "sha256": "26c63240979d958d6625b3b25505656b424a245e4773ca86e1ecf9b2b84f2b0b",
+      "sha256": "581091a7dc8d93cff82a6d4449cea76cf8149e5581bbd9d703e4ae61cf60504f",
       "source_markers": 9,
       "constructors_or_assertions": [
         "checker_rejects_data_arity_types_generics_and_unknown_names",
