@@ -7,7 +7,6 @@ use std::path::{Component, Path, PathBuf};
 
 use opaal_platform::operational::{OperationalAdapter, ReadFileRequest};
 use semver::{Version, VersionReq};
-use sha2::{Digest, Sha256};
 use toml::{Table, Value};
 
 use crate::builtin::standard_registry;
@@ -16,6 +15,7 @@ use crate::module::{
     ModuleOrigin, ModuleProgram, ModuleProgramLoadError, ModuleProgramLoader, ModuleSourceError,
     ModuleSourceLoader, ValueType,
 };
+use crate::operational::integrity;
 
 /// Maximum encoded bytes accepted for each declarative document.
 pub const MAX_PROJECT_DOCUMENT_BYTES: usize = 1_048_576;
@@ -627,7 +627,7 @@ pub fn parse_project_manifest(
         name,
         manifest_path: manifest_path.to_path_buf(),
         root: root.clone(),
-        manifest_digest: sha256_digest(bytes),
+        manifest_digest: integrity::sha256(bytes),
     };
     let total = ["tools", "targets", "endpoints", "secrets", "environments"]
         .into_iter()
@@ -1529,10 +1529,6 @@ fn decode_base64url_nopad(value: &str) -> Option<Vec<u8>> {
         }
     }
     Some(output)
-}
-
-fn sha256_digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
 pub(crate) fn is_opaal_identifier(value: &str) -> bool {
