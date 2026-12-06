@@ -31,6 +31,15 @@ impl TempDirectory {
     fn uri(&self, name: &str) -> DocumentUri {
         DocumentUri::from_absolute_path(&self.path(name)).expect("temporary path should be a URI")
     }
+
+    #[cfg(unix)]
+    fn make_fifo(&self, name: &str) {
+        let output = Command::new("mkfifo")
+            .arg(self.path(name))
+            .output()
+            .expect("mkfifo should start");
+        assert!(output.status.success(), "{output:?}");
+    }
 }
 
 impl Drop for TempDirectory {
@@ -91,7 +100,12 @@ impl Server {
     }
 
     fn start_binary(binary: &str) -> Self {
+        Self::start_with_args(binary, &[])
+    }
+
+    fn start_with_args(binary: &str, args: &[&str]) -> Self {
         let mut child = Command::new(binary)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -704,7 +718,7 @@ fn root_uri_never_selects_a_project_and_outside_documents_stay_standalone() {
     );
     assert!(selected.finish().status.success());
 
-    let mut standalone = Server::start();
+    let mut standalone = Server::start_with_args(OPAAL_SERVER, &["--stdio"]);
     standalone.send(json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -725,6 +739,261 @@ fn root_uri_never_selects_a_project_and_outside_documents_stay_standalone() {
             .is_empty()
     );
     assert!(standalone.finish().status.success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opt_in_discovery_selects_only_the_direct_manifest() {
+    let directory = TempDirectory::new();
+    let root = directory.path("workspace ü");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("opaal.toml"),
+        concat!(
+            "schema_version = 1\n",
+            "[project]\n",
+            "name = \"editor_demo\"\n",
+            "root_module = \"tasks.opaal\"\n",
+            "required_opaal = \">=1.9.0,<2.0.0\"\n",
+            "[paths]\n",
+            "root = \".\"\n",
+            "evidence = \"evidence.json\"\n",
+        ),
+    )
+    .unwrap();
+    let project_source = "import project::context as context\nlet value = context::root\n";
+    fs::write(root.join("tasks.opaal"), project_source).unwrap();
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("nested/tasks.opaal"), project_source).unwrap();
+    let root_uri = directory.uri("workspace ü");
+    let root_alias = format!("{}/nested/.././", root_uri.as_str());
+
+    for (binary, params, file, project) in [
+        (
+            env!("CARGO_BIN_EXE_opaal-language-server"),
+            json!({"rootUri": root_alias, "workspaceFolders": [{"uri": root_uri.as_str(), "name": "workspace"}]}),
+            "workspace ü/tasks.opaal",
+            true,
+        ),
+        (
+            OPAAL_SERVER,
+            json!({"workspaceFolders": [{"uri": root_uri.as_str(), "name": "workspace"}]}),
+            "workspace ü/tasks.opaal",
+            true,
+        ),
+        (
+            OPAAL_SERVER,
+            json!({"rootUri": directory.uri("workspace ü/nested").as_str(), "workspaceFolders": []}),
+            "workspace ü/nested/tasks.opaal",
+            false,
+        ),
+        (
+            OPAAL_SERVER,
+            json!({"rootUri": null, "workspaceFolders": null, "rootPath": root}),
+            "workspace ü/tasks.opaal",
+            false,
+        ),
+        (
+            OPAAL_SERVER,
+            json!({
+                "rootUri": "remote://ignored",
+                "initializationOptions": {
+                    "opaal": {"projectManifest": directory.uri("workspace ü/opaal.toml").as_str()}
+                }
+            }),
+            "workspace ü/tasks.opaal",
+            true,
+        ),
+    ] {
+        let mut server = Server::start_with_args(binary, &["--discover-project"]);
+        server.send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}));
+        let response = server.receive_response(1);
+        assert!(response["result"].is_object(), "{response}");
+        server.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+        server.send(json!({
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeWorkspaceFolders",
+            "params": {
+                "event": {
+                    "added": [{"uri": root_uri.as_str(), "name": "workspace"}],
+                    "removed": []
+                }
+            }
+        }));
+        let document = directory.uri(file);
+        server.open(&document, 1, project_source);
+        let diagnostics = wait_for_diagnostics(&mut server, &document, 1);
+        assert_eq!(
+            diagnostics["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            project,
+            "{diagnostics}"
+        );
+        let output = server.finish();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn discovered_project_keeps_its_directory_when_the_path_is_replaced() {
+    let directory = TempDirectory::new();
+    let root = directory.path("workspace");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("opaal.toml"),
+        concat!(
+            "schema_version = 1\n",
+            "[project]\n",
+            "name = \"editor_demo\"\n",
+            "root_module = \"tasks.opaal\"\n",
+            "required_opaal = \">=1.9.0,<2.0.0\"\n",
+            "[paths]\n",
+            "root = \".\"\n",
+            "evidence = \"evidence.json\"\n",
+        ),
+    )
+    .unwrap();
+    let source = "import './library.opaal' as library\nlet value = library::answer\n";
+    fs::write(root.join("tasks.opaal"), source).unwrap();
+    fs::write(
+        root.join("library.opaal"),
+        "let answer = 42\nexport { answer }\n",
+    )
+    .unwrap();
+    let mut server = Server::start_with_args(OPAAL_SERVER, &["--discover-project"]);
+    server.send(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"rootUri": directory.uri("workspace").as_str()}
+    }));
+    assert!(server.receive_response(1)["result"].is_object());
+    server.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+
+    fs::rename(&root, directory.path("original")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("tasks.opaal"), source).unwrap();
+    fs::write(
+        root.join("library.opaal"),
+        "let decoy = 42\nexport { decoy }\n",
+    )
+    .unwrap();
+    let document = directory.uri("workspace/tasks.opaal");
+    server.open(&document, 1, source);
+    assert_eq!(
+        wait_for_diagnostics(&mut server, &document, 1)["params"]["diagnostics"],
+        json!([])
+    );
+    let output = server.finish();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opted_in_discovery_refuses_unsafe_roots_and_manifest_entries() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDirectory::new();
+    for folder in [
+        "empty",
+        "fifo",
+        "directory",
+        "broken-link",
+        "malformed",
+        "oversized",
+    ] {
+        fs::create_dir(directory.path(folder)).unwrap();
+    }
+    directory.make_fifo("fifo/opaal.toml");
+    fs::create_dir(directory.path("directory/opaal.toml")).unwrap();
+    symlink(
+        directory.path("missing.toml"),
+        directory.path("broken-link/opaal.toml"),
+    )
+    .unwrap();
+    symlink(directory.path("empty"), directory.path("linked-root")).unwrap();
+    fs::write(directory.path("malformed/opaal.toml"), "[project").unwrap();
+    fs::write(
+        directory.path("oversized/opaal.toml"),
+        vec![b'x'; 1_048_577],
+    )
+    .unwrap();
+
+    let empty = directory.uri("empty");
+    let folder = json!({"uri": empty.as_str(), "name": "empty"});
+    let mut cases = vec![
+        json!({"rootUri": empty.as_str(), "initializationOptions": {"opaal": {"projectManifest": 42}}}),
+        json!({"rootUri": "file://remote/workspace"}),
+        json!({"rootUri": 1}),
+        json!({"rootUri": "file:///bad%ZZ"}),
+        json!({"rootUri": format!("file:///{}", "x".repeat(16 * 1024))}),
+        json!({"rootUri": format!("{}/{}", empty.as_str(), "x/".repeat(129))}),
+        json!({"workspaceFolders": [null]}),
+        json!({"workspaceFolders": [folder.clone(), folder.clone()]}),
+        json!({"workspaceFolders": [folder], "rootUri": directory.uri("directory").as_str()}),
+    ];
+    for root in [
+        "fifo",
+        "directory",
+        "broken-link",
+        "malformed",
+        "oversized",
+        "linked-root",
+        "missing",
+    ] {
+        cases.push(json!({"rootUri": directory.uri(root).as_str()}));
+    }
+    let mut server = Server::start_with_args(OPAAL_SERVER, &["--discover-project"]);
+    for (index, params) in cases.into_iter().enumerate() {
+        let id = i64::try_from(index).unwrap() + 10;
+        server.send(json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": params}));
+        assert_eq!(server.receive_response(id)["error"]["code"], -32602);
+    }
+    server.initialize();
+    let output = server.finish();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn discovery_argument_refuses_extra_arguments_without_writing_protocol_bytes() {
+    let output = Command::new(env!("CARGO_BIN_EXE_opaal-language-server"))
+        .args(["--discover-project", "--discover-project"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        b"Usage: opaal-language-server [--discover-project]\n"
+    );
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn discovery_argument_reports_platform_limit_without_writing_protocol_bytes() {
+    for binary in [env!("CARGO_BIN_EXE_opaal-language-server"), OPAAL_SERVER] {
+        let output = Command::new(binary)
+            .arg("--discover-project")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"--discover-project is supported on Linux only\n"
+        );
+    }
 }
 
 #[test]
@@ -872,4 +1141,69 @@ fn project_source_symlinks_cannot_become_editor_overlays() {
             .is_empty()
     );
     assert!(server.finish().status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_fifo_manifest_is_rejected_and_server_exits_cleanly() {
+    let directory = TempDirectory::new();
+    let manifest = directory.uri("opaal.toml");
+    directory.make_fifo("opaal.toml");
+    let mut server = Server::start();
+    server.send(json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "initialize",
+        "params": {
+            "capabilities": {},
+            "initializationOptions": {"opaal": {"projectManifest": manifest.as_str()}}
+        }
+    }));
+    assert_eq!(server.receive_response(10)["error"]["code"], -32602);
+    server.initialize();
+    let output = server.finish();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_project_import_reports_a_diagnostic_and_server_exits_cleanly() {
+    let directory = TempDirectory::new();
+    fs::write(
+        directory.path("opaal.toml"),
+        concat!(
+            "schema_version = 1\n",
+            "[project]\n",
+            "name = \"editor_demo\"\n",
+            "root_module = \"tasks.opaal\"\n",
+            "required_opaal = \">=1.9.0,<2.0.0\"\n",
+            "[paths]\n",
+            "root = \".\"\n",
+            "evidence = \"evidence.json\"\n",
+        ),
+    )
+    .unwrap();
+    let text = "import './library.opaal' as library\nlet value = library::answer\n";
+    fs::write(directory.path("tasks.opaal"), text).unwrap();
+    directory.make_fifo("library.opaal");
+    let uri = directory.uri("tasks.opaal");
+    let mut server = Server::start();
+    server.initialize_project(&directory.uri("opaal.toml"));
+    server.open(&uri, 1, text);
+    let diagnostics = wait_for_diagnostics(&mut server, &uri, 1);
+    assert!(
+        diagnostics["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("is not a regular file")),
+        "{diagnostics}"
+    );
+    let output = server.finish();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }

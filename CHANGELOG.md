@@ -4,6 +4,12 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, start the language server with `--discover-project` to discover
+  `opaal.toml` directly in a single local workspace. Explicit manifest
+  selection takes precedence.
+
 ### Changed
 
 - Project TOML documents and `std::data::toml_decode` accept TOML 1.1 syntax,
