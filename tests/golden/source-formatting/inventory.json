@@ -4638,17 +4638,20 @@
     },
     {
       "path": "crates/opaal-lsp/tests/server_e2e.rs",
-      "sha256": "88826d64d62210d27b67445f80624e39022f785ad092702fdc2ea0d9c1afa36e",
-      "source_markers": 26,
+      "sha256": "c25e2a0d562f1143df6b3749ce731cade207681a3ca922a18452fb46dbfe07f7",
+      "source_markers": 46,
       "constructors_or_assertions": [
         "analysis_never_executes_effectful_source",
         "cancellation_and_document_changes_terminate_each_request_once",
+        "discovered_project_keeps_its_directory_when_the_path_is_replaced",
         "executable_serves_overlays_diagnostics_queries_and_clean_shutdown",
         "explicit_project_selection_uses_saved_modules_and_editor_overlays",
+        "fifo_project_import_reports_a_diagnostic_and_server_exits_cleanly",
         "framed_declaration_formatting_matches_canonical_fixture_and_is_idempotent",
         "invalid_project_initialization_is_rejected_without_starting_the_server",
         "native_frozen_passive_lsp_case",
         "opaal_protocol_launcher_accepts_directive_free_documents",
+        "opt_in_discovery_selects_only_the_direct_manifest",
         "project_references_survive_an_unrelated_root_error",
         "project_source_symlinks_cannot_become_editor_overlays",
         "root_uri_never_selects_a_project_and_outside_documents_stay_standalone"
@@ -4659,14 +4662,15 @@
     },
     {
       "path": "crates/opaal-lsp/tests/source_identity.rs",
-      "sha256": "f8d1d31900c037e76115f5a441e3d9c876873790696e250ee4579df2bfadff95",
-      "source_markers": 22,
+      "sha256": "999cd23cf689fda84b05c348a8f629b5058a6adfac23ecd7c7f4c8e74186e1fd",
+      "source_markers": 23,
       "constructors_or_assertions": [
         "opaal_alias_reexport_and_nominal_type_queries_share_identity_and_provenance",
         "opaal_document_formatting_never_inserts_a_source_header",
         "opaal_workflow_operations_share_completion_hover_and_signature",
         "open_opaal_imports_accept_directive_free_overlays",
         "positional",
+        "standalone_loader_refuses_fifo_replaced_after_resolution",
         "the_opaal_protocol_workspace_analyzes_directive_free_documents"
       ],
       "role": "mixed-test-buffers",
