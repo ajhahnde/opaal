@@ -2776,6 +2776,9 @@
       "path": "crates/README.md"
     },
     {
+      "path": "editors/vscode/README.md"
+    },
+    {
       "path": "examples/README.md"
     },
     {
