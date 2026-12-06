@@ -41,6 +41,8 @@ Tasks and tools run through explicit CLI commands.
 
 The [OPAAL extension](editors/vscode/README.md) provides syntax highlighting and
 language server setup for VS Code, VSCodium, and Cursor from one local VSIX.
+The [Vim and Neovim runtime](editors/vim/README.md) provides file type detection,
+syntax highlighting, and setup for vim-lsp and Neovim's built-in client.
 
 ## Choose focused tests
 
