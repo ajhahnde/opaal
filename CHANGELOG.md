@@ -11,6 +11,8 @@ All notable changes to OPAAL are documented here.
   selection takes precedence.
 - Build the OPAAL VSIX from source for syntax highlighting and language server
   integration in VS Code, VSCodium, and Cursor.
+- Use the shared Vim and Neovim runtime for `.opaal` file recognition and syntax
+  highlighting, with language server setup for vim-lsp and Neovim's built-in client.
 
 ### Changed
 
