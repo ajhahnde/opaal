@@ -1,0 +1,61 @@
+{
+  "name": "OPAAL",
+  "scopeName": "source.opaal",
+  "patterns": [
+    { "include": "#comments" },
+    { "name": "constant.character.escape.opaal", "match": "\\\\[^\\r\\n]" },
+    { "include": "#strings" },
+    { "name": "keyword.control.opaal", "match": "\\b(?:break|catch|continue|else|for|if|in|match|return|throw|try|while)\\b" },
+    {
+      "match": "\\b(def|action|task)[ \\t]+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "captures": {
+        "1": { "name": "storage.type.function.opaal" },
+        "2": { "name": "entity.name.function.opaal" }
+      }
+    },
+    { "name": "storage.type.opaal", "match": "\\b(?:action|def|enum|let|mut|task|type|unset)\\b" },
+    { "name": "keyword.control.import.opaal", "match": "\\b(?:export|import)\\b" },
+    { "name": "constant.language.opaal", "match": "\\b(?:false|null|true)\\b" },
+    {
+      "name": "constant.numeric.opaal",
+      "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?)\\b"
+    },
+    { "name": "keyword.operator.opaal", "match": "\\.\\.(?:[.=])?|::|->|=>|&&|\\|[|&]|>>|>&|[=<>+*/%!\\-]=|[;=<>+*/%!^&|\\-]" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.opaal", "match": "^[ \\t]*##.*$" },
+        { "name": "comment.line.number-sign.opaal", "match": "(?:^|(?<=[ \\t;|&<>(){}\\[\\]]))#.*$" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.single.opaal", "begin": "'", "end": "'" },
+        {
+          "name": "string.quoted.double.opaal",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.opaal", "match": "\\\\(?:u\\{[0-9a-fA-F]+\\}|[\\\\\"nrt0]|$)|\\{\\{|\\}\\}" },
+            { "name": "invalid.illegal.escape.opaal", "match": "\\\\." },
+            {
+              "name": "meta.interpolation.opaal",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.opaal" } },
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.opaal" } },
+              "patterns": [{ "include": "#nested-braces" }, { "include": "$self" }]
+            },
+            { "name": "invalid.illegal.brace.opaal", "match": "\\}" }
+          ]
+        }
+      ]
+    },
+    "nested-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#nested-braces" }, { "include": "$self" }]
+    }
+  }
+}

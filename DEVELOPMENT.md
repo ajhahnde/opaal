@@ -39,6 +39,9 @@ precedence over discovery. Plain invocation enables project mode only with
 explicit selection. The server reads project sources for editor analysis.
 Tasks and tools run through explicit CLI commands.
 
+The [OPAAL extension](editors/vscode/README.md) provides syntax highlighting and
+language server setup for VS Code, VSCodium, and Cursor from one local VSIX.
+
 ## Choose focused tests
 
 | Area | Command |

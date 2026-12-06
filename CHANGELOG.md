@@ -9,6 +9,8 @@ All notable changes to OPAAL are documented here.
 - On Linux, start the language server with `--discover-project` to discover
   `opaal.toml` directly in a single local workspace. Explicit manifest
   selection takes precedence.
+- Build the OPAAL VSIX from source for syntax highlighting and language server
+  integration in VS Code, VSCodium, and Cursor.
 
 ### Changed
 

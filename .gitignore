@@ -1,4 +1,5 @@
 /target/
+/artifacts/
 /dist/
 /fuzz/artifacts/
 /fuzz/campaigns/
