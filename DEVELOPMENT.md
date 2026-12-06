@@ -19,6 +19,26 @@ This builds `target/debug/opaal` and `target/debug/opaal-language-server`. The
 example finishes silently on success. The [source examples](examples/README.md)
 show more features and project workflows.
 
+## Configure the language server
+
+On Linux, configure your editor to launch `opaal-language-server` over stdio
+with `--discover-project` as its sole argument. Discovery requires procfs
+mounted at `/proc` and a kernel that supports `openat2`. The editor supplies
+one local workspace folder or a local `rootUri` in its initialize request.
+If it sends both, they must identify the same directory.
+
+The server checks for `opaal.toml` directly in that directory. It starts in
+standalone mode when the editor supplies no root or the selected directory
+has no manifest. An invalid manifest, unsafe path, or ambiguous workspace
+fails initialization. Restart the server after changing the workspace or
+manifest.
+
+On Linux and macOS, clients can pass a local `opaal.toml` file URI through
+`initializationOptions.opaal.projectManifest`. That explicit option takes
+precedence over discovery. Plain invocation enables project mode only with
+explicit selection. The server reads project sources for editor analysis.
+Tasks and tools run through explicit CLI commands.
+
 ## Choose focused tests
 
 | Area | Command |

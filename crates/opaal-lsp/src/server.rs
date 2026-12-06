@@ -1,7 +1,10 @@
 //! Responsive single-worker language-server coordinator.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Write};
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread;
 
@@ -24,9 +27,48 @@ const INVALID_REQUEST: i64 = -32_600;
 const METHOD_NOT_FOUND: i64 = -32_601;
 const INVALID_PARAMS: i64 = -32_602;
 const SERVER_NOT_INITIALIZED: i64 = -32_002;
+#[cfg(target_os = "linux")]
+const MAX_DISCOVERY_URI_BYTES: usize = 16 * 1024;
 
 /// Runs the stdio server with a dedicated reader and one bounded analysis worker.
 pub fn run<R>(input: R, output: &mut impl Write) -> Result<ExitStatus, ServerError>
+where
+    R: BufRead + Send + 'static,
+{
+    run_with_discovery(input, output, false)
+}
+
+/// Runs the command-line stdio entry point with optional project discovery.
+pub fn run_stdio() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let discover_project = args
+        .next()
+        .is_some_and(|argument| argument == "--discover-project");
+    if discover_project && !cfg!(target_os = "linux") {
+        eprintln!("--discover-project is supported on Linux only");
+        return ExitCode::FAILURE;
+    }
+    if discover_project && args.next().is_some() {
+        eprintln!("Usage: opaal-language-server [--discover-project]");
+        return ExitCode::FAILURE;
+    }
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    match run_with_discovery(
+        io::BufReader::new(stdin),
+        &mut stdout.lock(),
+        discover_project,
+    ) {
+        Ok(ExitStatus::Success) => ExitCode::SUCCESS,
+        Ok(ExitStatus::Failure) | Err(_) => ExitCode::FAILURE,
+    }
+}
+
+fn run_with_discovery<R>(
+    input: R,
+    output: &mut impl Write,
+    discover_project: bool,
+) -> Result<ExitStatus, ServerError>
 where
     R: BufRead + Send + 'static,
 {
@@ -37,7 +79,7 @@ where
     let (jobs, worker_jobs) = mpsc::sync_channel(1);
     thread::spawn(move || work(worker_jobs, &events));
 
-    let mut coordinator = Coordinator::new();
+    let mut coordinator = Coordinator::new(discover_project);
     loop {
         match incoming.recv() {
             Ok(Event::Message(message)) => {
@@ -190,6 +232,8 @@ struct TrackedControl {
 }
 
 struct Coordinator {
+    #[cfg(target_os = "linux")]
+    discover_project: bool,
     lifecycle: Lifecycle,
     workspace: Workspace,
     encoding: PositionEncoding,
@@ -201,8 +245,12 @@ struct Coordinator {
 }
 
 impl Coordinator {
-    fn new() -> Self {
+    fn new(discover_project: bool) -> Self {
+        #[cfg(not(target_os = "linux"))]
+        let _ = discover_project;
         Self {
+            #[cfg(target_os = "linux")]
+            discover_project,
             lifecycle: Lifecycle::WaitingForInitialize,
             workspace: Workspace::new(),
             encoding: PositionEncoding::Utf16,
@@ -279,15 +327,7 @@ impl Coordinator {
         let Some(params) = object.get("params").and_then(Value::as_object) else {
             return Action::response(error_response(id, INVALID_PARAMS, "Invalid params"));
         };
-        let project = match project_manifest_uri(params) {
-            Ok(project) => project,
-            Err(()) => {
-                return Action::response(error_response(id, INVALID_PARAMS, "Invalid params"));
-            }
-        };
-        if let Some(project) = project
-            && self.workspace.select_project(&project).is_err()
-        {
+        if self.select_project(params).is_err() {
             return Action::response(error_response(id, INVALID_PARAMS, "Invalid params"));
         }
         let utf8 = offered_utf8(params);
@@ -302,6 +342,19 @@ impl Coordinator {
             id,
             initialize_result(if utf8 { "utf-8" } else { "utf-16" }),
         ))
+    }
+
+    fn select_project(&mut self, params: &Map<String, Value>) -> Result<(), ()> {
+        if let Some(uri) = project_manifest_uri(params)? {
+            return self.workspace.select_project(&uri).map_err(|_| ());
+        }
+        #[cfg(target_os = "linux")]
+        if self.discover_project
+            && let Some(root) = discovery_root(params)?
+        {
+            self.workspace.discover_project(&root).map_err(|_| ())?;
+        }
+        Ok(())
     }
 
     fn running(&mut self, method: &str, object: &Map<String, Value>, id: Option<Value>) -> Action {
@@ -743,6 +796,40 @@ fn supports_related_information(params: &Map<String, Value>) -> bool {
         .and_then(|diagnostics| diagnostics.get("relatedInformation"))
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn discovery_root(params: &Map<String, Value>) -> Result<Option<PathBuf>, ()> {
+    let folder = match params.get("workspaceFolders") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(folders)) => match folders.as_slice() {
+            [] => None,
+            [folder] => {
+                folder.get("name").and_then(Value::as_str).ok_or(())?;
+                Some(discovery_path(folder.get("uri").ok_or(())?)?)
+            }
+            _ => return Err(()),
+        },
+        Some(_) => return Err(()),
+    };
+    let root = match params.get("rootUri") {
+        None | Some(Value::Null) => None,
+        Some(uri) => Some(discovery_path(uri)?),
+    };
+    match (folder, root) {
+        (Some(folder), Some(root)) if folder != root => Err(()),
+        (folder, root) => Ok(folder.or(root)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn discovery_path(uri: &Value) -> Result<PathBuf, ()> {
+    let uri = uri.as_str().ok_or(())?;
+    if uri.len() > MAX_DISCOVERY_URI_BYTES {
+        return Err(());
+    }
+    let uri = DocumentUri::parse(uri).map_err(|_| ())?;
+    crate::workspace::discovery_path(&uri).map_err(|_| ())
 }
 
 fn project_manifest_uri(params: &Map<String, Value>) -> Result<Option<DocumentUri>, ()> {

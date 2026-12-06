@@ -417,8 +417,17 @@ impl ModuleSourceLoader for HostFileSystem {
         module: &ModuleId,
         maximum: usize,
     ) -> Result<Vec<u8>, ModuleSourceError> {
-        let file =
-            File::open(module.path()).map_err(|error| ModuleSourceError::new(error.to_string()))?;
+        let file = File::from(
+            rustix::fs::open(
+                module.path(),
+                rustix::fs::OFlags::RDONLY
+                    | rustix::fs::OFlags::NONBLOCK
+                    | rustix::fs::OFlags::NOCTTY
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )
+            .map_err(|error| ModuleSourceError::new(error.to_string()))?,
+        );
         let metadata = file
             .metadata()
             .map_err(|error| ModuleSourceError::new(error.to_string()))?;
@@ -437,6 +446,7 @@ impl ModuleSourceLoader for HostFileSystem {
 struct SelectedProject {
     manifest: ProjectManifest,
     root_directory: Arc<File>,
+    file_access: ProjectFileAccess,
 }
 
 impl SelectedProject {
@@ -450,8 +460,34 @@ impl SelectedProject {
             return Err(ProjectSelectionError::WrongManifestName);
         }
         let (manifest_parent, manifest_file) = open_absolute_file_nofollow(&manifest_path)?;
+        Self::from_open_manifest(
+            &manifest_path,
+            manifest_parent,
+            manifest_file,
+            ProjectFileAccess::Explicit,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn discover(root: &Path) -> Result<Option<Self>, ProjectSelectionError> {
+        let directory = open_absolute_directory_nofollow(root)?;
+        let name = OsStr::new("opaal.toml");
+        let path = root.join(name);
+        let file_access = ProjectFileAccess::Discovery(Arc::new(open_process_descriptors()?));
+        let Some(file) = file_access.find_regular_file(&directory, name, &path)? else {
+            return Ok(None);
+        };
+        Self::from_open_manifest(&path, directory, file, file_access).map(Some)
+    }
+
+    fn from_open_manifest(
+        manifest_path: &Path,
+        manifest_parent: File,
+        manifest_file: File,
+        file_access: ProjectFileAccess,
+    ) -> Result<Self, ProjectSelectionError> {
         let manifest_bytes = read_regular_bounded(manifest_file, MAX_PROJECT_DOCUMENT_BYTES)?;
-        let manifest = parse_project_manifest(&manifest_path, &manifest_bytes)
+        let manifest = parse_project_manifest(manifest_path, &manifest_bytes)
             .map_err(|error| ProjectSelectionError::InvalidManifest(error.to_string()))?;
         validate_project_compatibility(&manifest)
             .map_err(|error| ProjectSelectionError::InvalidManifest(error.to_string()))?;
@@ -471,6 +507,7 @@ impl SelectedProject {
         Ok(Self {
             manifest,
             root_directory: Arc::new(root_directory),
+            file_access,
         })
     }
 
@@ -483,8 +520,13 @@ impl SelectedProject {
         let relative = candidate
             .strip_prefix(self.manifest.root())
             .map_err(|_| ModulePathError::new("module path escapes the explicit project root"))?;
-        open_relative_file_nofollow(&self.root_directory, relative, &candidate)
-            .map_err(|error| ModulePathError::new(error.to_string()))?;
+        open_relative_file_nofollow(
+            &self.root_directory,
+            relative,
+            &candidate,
+            &self.file_access,
+        )
+        .map_err(|error| ModulePathError::new(error.to_string()))?;
         Ok(candidate)
     }
 
@@ -498,8 +540,13 @@ impl SelectedProject {
         let relative = candidate
             .strip_prefix(self.manifest.root())
             .map_err(|_| ModuleSourceError::new("module path escapes the explicit project root"))?;
-        let file = open_relative_file_nofollow(&self.root_directory, relative, &candidate)
-            .map_err(|error| ModuleSourceError::new(error.to_string()))?;
+        let file = open_relative_file_nofollow(
+            &self.root_directory,
+            relative,
+            &candidate,
+            &self.file_access,
+        )
+        .map_err(|error| ModuleSourceError::new(error.to_string()))?;
         let mut bytes = Vec::new();
         file.take(maximum as u64)
             .read_to_end(&mut bytes)
@@ -550,6 +597,15 @@ impl Workspace {
             return Err(ProjectSelectionError::AlreadySelected);
         }
         self.project = Some(SelectedProject::load(uri)?);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn discover_project(&mut self, root: &Path) -> Result<(), ProjectSelectionError> {
+        if self.project.is_some() {
+            return Err(ProjectSelectionError::AlreadySelected);
+        }
+        self.project = SelectedProject::discover(root)?;
         Ok(())
     }
 
@@ -1269,7 +1325,7 @@ fn open_absolute_file_nofollow(path: &Path) -> Result<(File, File), ProjectSelec
         .file_name()
         .ok_or_else(|| ProjectSelectionError::Host("manifest path has no file name".to_owned()))?;
     let directory = open_absolute_directory_nofollow(parent)?;
-    let file = open_file_at_nofollow(&directory, name, path)?;
+    let file = ProjectFileAccess::Explicit.open_file(&directory, name, path)?;
     Ok((directory, file))
 }
 
@@ -1335,6 +1391,7 @@ fn open_relative_file_nofollow(
     root: &File,
     relative: &Path,
     display_path: &Path,
+    file_access: &ProjectFileAccess,
 ) -> Result<File, ProjectSelectionError> {
     let components = relative.components().collect::<Vec<_>>();
     let Some((final_component, parent_components)) = components.split_last() else {
@@ -1359,7 +1416,7 @@ fn open_relative_file_nofollow(
         let parent = directory.as_ref().unwrap_or(root);
         directory = Some(open_directory_at_nofollow(parent, name, &traversed)?);
     }
-    open_file_at_nofollow(directory.as_ref().unwrap_or(root), file_name, display_path)
+    file_access.open_file(directory.as_ref().unwrap_or(root), file_name, display_path)
 }
 
 fn open_directory_at_nofollow(
@@ -1391,30 +1448,196 @@ fn open_directory_at_nofollow(
     Ok(directory)
 }
 
-fn open_file_at_nofollow(
+#[derive(Clone, Debug)]
+enum ProjectFileAccess {
+    Explicit,
+    #[cfg(target_os = "linux")]
+    Discovery(Arc<File>),
+}
+
+impl ProjectFileAccess {
+    fn open_file(
+        &self,
+        parent: &File,
+        name: &OsStr,
+        display_path: &Path,
+    ) -> Result<File, ProjectSelectionError> {
+        self.find_regular_file(parent, name, display_path)?
+            .ok_or_else(|| project_open_error(rustix::io::Errno::NOENT, display_path))
+    }
+
+    fn find_regular_file(
+        &self,
+        parent: &File,
+        name: &OsStr,
+        display_path: &Path,
+    ) -> Result<Option<File>, ProjectSelectionError> {
+        use rustix::fs::{AtFlags, OFlags};
+
+        let metadata = match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(metadata) => metadata,
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(project_open_error(error, display_path)),
+        };
+        require_regular_mode(metadata.st_mode, display_path)?;
+
+        let read_flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let descriptor = match self {
+            // Existing explicit selection still works without procfs. These flags
+            // prevent following a replacement symlink or waiting for a FIFO writer.
+            Self::Explicit => rustix::fs::openat(
+                parent,
+                name,
+                read_flags | OFlags::NOFOLLOW,
+                rustix::fs::Mode::empty(),
+            )
+            .map_err(|error| project_open_error(error, display_path))?,
+            #[cfg(target_os = "linux")]
+            Self::Discovery(descriptors) => {
+                let pinned = pin_project_file(parent, name, display_path)?;
+                reopen_project_file(descriptors, &pinned, read_flags, display_path)?
+            }
+        };
+        let file = File::from(descriptor);
+        if !file
+            .metadata()
+            .map_err(|error| ProjectSelectionError::Host(error.to_string()))?
+            .is_file()
+        {
+            return Err(nonregular_project_file(display_path));
+        }
+        Ok(Some(file))
+    }
+}
+
+fn require_regular_mode(
+    mode: rustix::fs::RawMode,
+    path: &Path,
+) -> Result<(), ProjectSelectionError> {
+    match rustix::fs::FileType::from_raw_mode(mode) {
+        rustix::fs::FileType::RegularFile => Ok(()),
+        rustix::fs::FileType::Symlink => Err(project_open_error(rustix::io::Errno::LOOP, path)),
+        _ => Err(nonregular_project_file(path)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_process_descriptors() -> Result<File, ProjectSelectionError> {
+    use rustix::fs::{Mode, OFlags, PROC_SUPER_MAGIC, ResolveFlags};
+
+    let path = Path::new("/proc");
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let procfs = rustix::fs::open(path, flags | OFlags::NOFOLLOW, Mode::empty())
+        .map_err(|error| project_open_error(error, path))?;
+    let filesystem =
+        rustix::fs::fstatfs(&procfs).map_err(|error| project_open_error(error, path))?;
+    if filesystem.f_type != PROC_SUPER_MAGIC {
+        return Err(ProjectSelectionError::Host(
+            "project discovery requires procfs".to_owned(),
+        ));
+    }
+    let descriptors = rustix::fs::openat2(
+        &procfs,
+        "self/fd",
+        flags,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(|error| project_open_error(error, Path::new("/proc/self/fd")))?;
+    Ok(File::from(descriptors))
+}
+
+#[cfg(target_os = "linux")]
+fn pin_project_file(
     parent: &File,
     name: &OsStr,
     display_path: &Path,
-) -> Result<File, ProjectSelectionError> {
+) -> Result<rustix::fd::OwnedFd, ProjectSelectionError> {
+    use rustix::fs::{Mode, OFlags};
+
+    // O_PATH retains the resolved object without opening any device driver.
     let descriptor = rustix::fs::openat(
         parent,
         name,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
     )
     .map_err(|error| project_open_error(error, display_path))?;
-    let file = File::from(descriptor);
-    if !file
-        .metadata()
-        .map_err(|error| ProjectSelectionError::Host(error.to_string()))?
-        .is_file()
-    {
-        return Err(ProjectSelectionError::Host(format!(
-            "{} is not a regular file",
-            display_path.display()
-        )));
+    let metadata =
+        rustix::fs::fstat(&descriptor).map_err(|error| project_open_error(error, display_path))?;
+    require_regular_mode(metadata.st_mode, display_path)?;
+    Ok(descriptor)
+}
+
+#[cfg(target_os = "linux")]
+fn reopen_project_file(
+    descriptors: &File,
+    pinned: &rustix::fd::OwnedFd,
+    flags: rustix::fs::OFlags,
+    display_path: &Path,
+) -> Result<rustix::fd::OwnedFd, ProjectSelectionError> {
+    use std::os::fd::AsRawFd;
+
+    // This kernel-provided link refers to the live descriptor, even after a rename.
+    rustix::fs::openat(
+        descriptors,
+        pinned.as_raw_fd().to_string(),
+        flags,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|error| project_open_error(error, display_path))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod file_admission_tests {
+    use super::*;
+    use rustix::fs::{Mode, OFlags};
+
+    #[test]
+    fn discovery_reopens_the_pinned_regular_file_after_a_fifo_replacement() {
+        let directory = std::env::temp_dir().join(format!("opaal-lsp-pin-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let parent = File::open(&directory).unwrap();
+        let name = OsStr::new("opaal.toml");
+        let path = directory.join(name);
+        fs::write(&path, b"original").unwrap();
+        let pinned = pin_project_file(&parent, name, &path).unwrap();
+
+        fs::remove_file(&path).unwrap();
+        rustix::fs::mkfifoat(&parent, name, Mode::RUSR).unwrap();
+        let replacement = pin_project_file(&parent, name, &path);
+        let descriptors = open_process_descriptors().unwrap();
+        let reopened = reopen_project_file(
+            &descriptors,
+            &pinned,
+            OFlags::RDONLY | OFlags::CLOEXEC,
+            &path,
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        File::from(reopened).read_to_end(&mut bytes).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert!(
+            replacement
+                .unwrap_err()
+                .to_string()
+                .contains("not a regular file")
+        );
+        assert_eq!(bytes, b"original");
     }
-    Ok(file)
+
+    #[test]
+    fn discovery_cannot_pin_a_device_for_reading() {
+        let devices = File::open("/dev").unwrap();
+        let path = Path::new("/dev/null");
+        let error = pin_project_file(&devices, OsStr::new("null"), path).unwrap_err();
+        assert!(error.to_string().contains("not a regular file"));
+    }
+}
+
+fn nonregular_project_file(path: &Path) -> ProjectSelectionError {
+    ProjectSelectionError::Host(format!("{} is not a regular file", path.display()))
 }
 
 fn project_open_error(error: rustix::io::Errno, path: &Path) -> ProjectSelectionError {
@@ -1434,6 +1657,22 @@ fn ensure_regular_file(path: &Path) -> Result<(), ModulePathError> {
         return Err(ModulePathError::new("path is not a regular file"));
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn discovery_path(uri: &DocumentUri) -> Result<PathBuf, ModulePathError> {
+    const MAX_DISCOVERY_ROOT_DEPTH: usize = 128;
+    let path = uri
+        .to_file_path()
+        .map_err(|error| ModulePathError::new(error.to_string()))?;
+    if path
+        .components()
+        .nth(MAX_DISCOVERY_ROOT_DEPTH + 1)
+        .is_some()
+    {
+        return Err(ModulePathError::new("workspace root is too deep"));
+    }
+    normalize_absolute(&path)
 }
 
 fn normalize_absolute(path: &Path) -> Result<PathBuf, ModulePathError> {

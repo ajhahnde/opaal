@@ -326,3 +326,26 @@ fn lsp_request(workspace: &Workspace, method: &str, params: Value) -> Value {
     .finish(workspace)
     .unwrap()
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn standalone_loader_refuses_fifo_replaced_after_resolution() {
+    use opaal_lsp::workspace::HostFileSystem;
+    use opaal_runtime::module::{ModuleResolver, ModuleSourceLoader};
+
+    let directory = TestDirectory::new();
+    let path = directory.path("main.opaal");
+    let data = b"let value = 42\n";
+    fs::write(&path, data).unwrap();
+    let host = HostFileSystem;
+    let module = ModuleResolver::new(&host).resolve_root(&path).unwrap();
+    assert_eq!(host.load_bounded(&module, 256).unwrap(), data);
+
+    let fifo = directory.path("replacement");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR).unwrap();
+    fs::rename(&fifo, &path).unwrap();
+    assert_eq!(
+        host.load_bounded(&module, 256).unwrap_err().message(),
+        "path is not a regular file"
+    );
+}
