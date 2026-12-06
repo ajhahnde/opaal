@@ -1,0 +1,60 @@
+{
+  "name": "opaal",
+  "displayName": "OPAAL",
+  "description": "Syntax highlighting and language server integration for OPAAL",
+  "version": "0.1.0",
+  "publisher": "opaal",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ajhahnde/opaal.git",
+    "directory": "editors/vscode"
+  },
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "extensionKind": ["ui"],
+  "activationEvents": ["onLanguage:opaal"],
+  "main": "./extension.js",
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Restricted Mode keeps OPAAL syntax highlighting and disables the language server.",
+      "restrictedConfigurations": ["opaal.serverPath"]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "opaal",
+        "aliases": ["OPAAL"],
+        "extensions": [".opaal"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "opaal",
+        "scopeName": "source.opaal",
+        "path": "./syntaxes/opaal.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "OPAAL",
+      "properties": {
+        "opaal.serverPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to the installed OPAAL language server. Leave empty to use the editor's PATH. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\"",
+    "package": "vsce package"
+  },
+  "dependencies": { "vscode-languageclient": "9.0.1" },
+  "devDependencies": { "@vscode/vsce": "3.9.2" }
+}
