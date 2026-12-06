@@ -56,5 +56,8 @@
     "package": "vsce package"
   },
   "dependencies": { "vscode-languageclient": "9.0.1" },
-  "devDependencies": { "@vscode/vsce": "3.9.2" }
+  "devDependencies": { "@vscode/vsce": "4.1.1" },
+  "overrides": {
+    "@vscode/vsce": { "minimatch": "11.0.10" }
+  }
 }
