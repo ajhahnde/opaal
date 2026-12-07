@@ -21,6 +21,11 @@ All notable changes to OPAAL are documented here.
 - Project TOML documents and `std::data::toml_decode` accept TOML 1.1 syntax,
   including multiline inline tables and trailing commas in inline tables.
 
+### Fixed
+
+- Fix standard worker startup on Arch Linux x86_64 by recognizing the glibc
+  interpreter path in system library metadata.
+
 ## [1.11.0]
 
 ### Added
