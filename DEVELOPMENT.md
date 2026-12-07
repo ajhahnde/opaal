@@ -43,6 +43,8 @@ The [OPAAL extension](editors/vscode/README.md) provides syntax highlighting and
 language server setup for VS Code, VSCodium, and Cursor from one local VSIX.
 The [Vim and Neovim runtime](editors/vim/README.md) provides file type detection,
 syntax highlighting, and setup for vim-lsp and Neovim's built-in client.
+The [Emacs mode](editors/emacs/README.md) provides `.opaal` file recognition,
+syntax highlighting, comment commands, and optional Eglot setup.
 
 ## Choose focused tests
 
