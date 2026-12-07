@@ -2776,6 +2776,9 @@
       "path": "crates/README.md"
     },
     {
+      "path": "editors/emacs/README.md"
+    },
+    {
       "path": "editors/vim/README.md"
     },
     {

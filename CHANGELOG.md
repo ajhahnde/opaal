@@ -13,6 +13,8 @@ All notable changes to OPAAL are documented here.
   integration in VS Code, VSCodium, and Cursor.
 - Use the shared Vim and Neovim runtime for `.opaal` file recognition and syntax
   highlighting, with language server setup for vim-lsp and Neovim's built-in client.
+- Use `opaal-mode` in Emacs for `.opaal` file recognition, syntax highlighting,
+  and comment commands, with optional Eglot setup.
 
 ### Changed
 
