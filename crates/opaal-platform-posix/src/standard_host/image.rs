@@ -165,7 +165,7 @@ fn verify_elf(file: &File, executable: bool) -> Result<(), OperationalError> {
                 }
                 let count = usize::try_from(number64(entry, 32)?).map_err(|_| unsupported())?;
                 let name = read(file, number64(entry, 8)?, count)?;
-                if !native_elf_interpreter(cstring(&name, 0)?) {
+                if !native_elf_interpreter(cstring(&name, 0)?, executable) {
                     return Err(unsupported());
                 }
                 interpreter = true;
@@ -400,18 +400,19 @@ const fn native_elf_machine() -> u16 {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn native_elf_interpreter(path: &str) -> bool {
+fn native_elf_interpreter(path: &str, executable: bool) -> bool {
+    // Arch glibc records its /usr/lib loader path in the libc shared object.
     matches!(
         path,
         "/lib64/ld-linux-x86-64.so.2" | "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
-    )
+    ) || (!executable && path == "/usr/lib/ld-linux-x86-64.so.2")
 }
 #[cfg(target_arch = "aarch64")]
-fn native_elf_interpreter(path: &str) -> bool {
+fn native_elf_interpreter(path: &str, _: bool) -> bool {
     path == "/lib/ld-linux-aarch64.so.1"
 }
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn native_elf_interpreter(_: &str) -> bool {
+fn native_elf_interpreter(_: &str, _: bool) -> bool {
     false
 }
 
@@ -672,7 +673,9 @@ mod tests {
             .open(&path)
             .unwrap();
         std::fs::remove_file(path).unwrap();
-        // One PT_LOAD and PT_DYNAMIC, a closed dynamic string table and SONAME.
+        // One PT_LOAD and PT_DYNAMIC, with room for an optional PT_INTERP.
+        const DYNAMIC: usize = 232;
+        const STRINGS: usize = 312;
         let mut bytes = vec![0; 512];
         bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
         bytes[16..18].copy_from_slice(&3_u16.to_le_bytes());
@@ -684,25 +687,51 @@ mod tests {
         bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
         bytes[96..104].copy_from_slice(&512_u64.to_le_bytes());
         bytes[120..124].copy_from_slice(&2_u32.to_le_bytes());
-        bytes[128..136].copy_from_slice(&176_u64.to_le_bytes());
+        bytes[128..136].copy_from_slice(&(DYNAMIC as u64).to_le_bytes());
         bytes[152..160].copy_from_slice(&80_u64.to_le_bytes());
-        for (index, (tag, value)) in [(5_u64, 256_u64), (10, 32), (14, 0), (1, 0)]
+        for (index, (tag, value)) in [(5_u64, STRINGS as u64), (10, 32), (14, 0), (1, 0)]
             .into_iter()
             .enumerate()
         {
-            bytes[176 + index * 16..184 + index * 16].copy_from_slice(&tag.to_le_bytes());
-            bytes[184 + index * 16..192 + index * 16].copy_from_slice(&value.to_le_bytes());
+            let entry = DYNAMIC + index * 16;
+            bytes[entry..entry + 8].copy_from_slice(&tag.to_le_bytes());
+            bytes[entry + 8..entry + 16].copy_from_slice(&value.to_le_bytes());
         }
-        bytes[256..266].copy_from_slice(b"libc.so.6\0");
+        bytes[STRINGS..STRINGS + 10].copy_from_slice(b"libc.so.6\0");
         file.write_all(&bytes).unwrap();
         assert!(verify_elf(&file, false).is_ok());
         assert!(verify_elf(&file, true).is_err());
-        file.write_all_at(b"evil.so.6\0", 256).unwrap();
+        file.write_all_at(b"evil.so.6\0", STRINGS as u64).unwrap();
         assert!(verify_elf(&file, false).is_err());
-        file.write_all_at(b"libc.so.6\0", 256).unwrap();
+        file.write_all_at(b"libc.so.6\0", STRINGS as u64).unwrap();
         for tag in [15_u64, 29, 0x6ffffefc, 0x6ffffefb] {
-            file.write_all_at(&tag.to_le_bytes(), 224).unwrap();
+            file.write_all_at(&tag.to_le_bytes(), (DYNAMIC + 48) as u64)
+                .unwrap();
             assert!(verify_elf(&file, false).is_err());
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            const HEADER: usize = 176;
+            const INTERPRETER: usize = 352;
+            bytes[56..58].copy_from_slice(&3_u16.to_le_bytes());
+            bytes[HEADER..HEADER + 4].copy_from_slice(&3_u32.to_le_bytes());
+            bytes[HEADER + 8..HEADER + 16].copy_from_slice(&(INTERPRETER as u64).to_le_bytes());
+            for (name, library, executable) in [
+                ("/lib64/ld-linux-x86-64.so.2", true, true),
+                ("/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", true, true),
+                ("/usr/lib/ld-linux-x86-64.so.2", true, false),
+                ("usr/lib/ld-linux-x86-64.so.2", false, false),
+                ("/other/ld-linux-x86-64.so.2", false, false),
+            ] {
+                let end = INTERPRETER + name.len();
+                bytes[INTERPRETER..end].copy_from_slice(name.as_bytes());
+                bytes[end] = 0;
+                let size = name.len() as u64 + 1;
+                bytes[HEADER + 32..HEADER + 40].copy_from_slice(&size.to_le_bytes());
+                file.write_all_at(&bytes, 0).unwrap();
+                assert_eq!(verify_elf(&file, false).is_ok(), library, "{name}");
+                assert_eq!(verify_elf(&file, true).is_ok(), executable, "{name}");
+            }
         }
     }
 }
