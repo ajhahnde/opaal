@@ -3,6 +3,8 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    commit-message:
+      prefix: ""
     schedule:
       interval: weekly
       day: monday
@@ -15,6 +17,8 @@ updates:
 
   - package-ecosystem: cargo
     directory: /fuzz
+    commit-message:
+      prefix: ""
     schedule:
       interval: weekly
       day: monday
@@ -27,6 +31,8 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    commit-message:
+      prefix: ""
     schedule:
       interval: weekly
       day: monday
