@@ -85,8 +85,26 @@ publish = false
             "    runs-on: ubuntu-24.04-arm\n"
             "        run: cargo test --workspace --locked --no-fail-fast\n"
             "run: python3 benchmarks/run.py --profile qualification\n"
-            "name: required\n"
-            "needs: [foundation, policy, fuzz, operational-core-linux, operational-core-macos, operational-core-linux-arm64, data-processing-linux, data-processing-macos, data-processing-linux-arm64]\n"
+            "  required:\n"
+            "    name: required\n"
+            "    needs: [foundation, policy, fuzz, operational-core-linux, operational-core-macos, operational-core-linux-arm64, data-processing-linux, data-processing-macos, data-processing-linux-arm64, installed-packages]\n"
+            "  installed-packages:\n"
+            "          - manager: apt\n"
+            "            platform: linux-x86_64\n"
+            "            runner: ubuntu-24.04\n"
+            "            artifact: data-processing-linux\n"
+            "          - manager: apt\n"
+            "            platform: linux-arm64\n"
+            "            runner: ubuntu-24.04-arm\n"
+            "            artifact: data-processing-linux-arm64\n"
+            "          - manager: brew\n"
+            "            platform: macos-arm64\n"
+            "            runner: macos-26\n"
+            "            artifact: data-processing-macos\n"
+            "    ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"
+            "    run: bash ci/stage_candidate_package.sh\n"
+            "    uses: actions/download-artifact@\n"
+            "    uses: actions/upload-artifact@\n"
             "  data-processing-linux:\n"
             "    runs-on: ubuntu-24.04\n"
             "    ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"
@@ -215,8 +233,19 @@ publish = false
         path.write_text(original.replace(
             "operational-core-macos, operational-core-linux-arm64",
             "operational-core-macos"))
-        self.assertIn("CI required aggregate does not require foundation, policy, fuzz, and all qualified operational-core and data-processing hosts",
+        self.assertIn("CI required aggregate is missing source, archive or installed-package jobs",
                       checker.source_problems(self.root, run=self.runner))
+
+    def test_requires_installed_package_cells_and_gate(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        original = path.read_text()
+        path.write_text(original.replace(", installed-packages]", "]")
+                        .replace("            artifact: data-processing-macos\n", "")
+                        .replace("bash ci/stage_candidate_package.sh", "removed"))
+        findings = checker.source_problems(self.root, run=self.runner)
+        self.assertIn("CI required aggregate is missing source, archive or installed-package jobs", findings)
+        self.assertIn("CI does not stage and retain exact installed-package candidates", findings)
+        self.assertIn("CI is missing the installed-package cell for brew on macos-arm64", findings)
 
     def test_requires_release_archive_qualification_and_retention(self) -> None:
         path = self.root / ".github/workflows/release.yml"

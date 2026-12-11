@@ -36,6 +36,8 @@ else:
 FIXTURES = "tests/golden/controlled-external-tools"
 ERRORS = {"acquisition": "Checker acquisition failed.", "output": "Checker output is invalid.",
           "manifest": "Repository manifest is invalid.", "policy": "Repository policy input is invalid."}
+POLICY_CASES = ["test_acquisition", "test_bad_shape", "test_findings", "test_inconsistent",
+                "test_manifest", "test_pass"]
 
 
 def sha(path):
@@ -93,7 +95,7 @@ def assert_result(result, row, label, *, standalone=False, python=False, live=Fa
             and b"\x1b[31m" not in result.stderr + result.stdout, f"{label}: raw payload leaked")
 
 
-def accepted(binary, work, row, *, live=False, suffix="", stdin=None):
+def accepted(binary, work, row, *, live=False, suffix="", stdin=None, observe=None):
     name = row["name"] + suffix
     task, environment = ("repository", "ci") if live else ("saved", "offline")
     bindings = (["--input-file", "script=fixtures/check.sh", "--input-file",
@@ -105,6 +107,8 @@ def accepted(binary, work, row, *, live=False, suffix="", stdin=None):
     result = command([binary, "task", "run", "--plan", name + ".plan.json", "--accept", digest,
                       "--journal", name + ".run.jsonl", "--receipt-out", name + ".receipt.json",
                       "--audit-out", name + ".audit.json", "--require-true"], work, {}, stdin=stdin)
+    if observe:
+        observe(f"{name}-accepted", result)
     explanation = json.loads(success(command([
         binary, "task", "explain", "--receipt", name + ".receipt.json",
         "--audit", name + ".audit.json", "--format", "json"], work, {}), "explain " + name))
@@ -204,6 +208,36 @@ def repeated(binary, work, row, *, tool=None):
                                            for key in runs[0]}} for name, runs in samples.items()}
 
 
+def policy_tests(binary, work, *, record=None):
+    result = command([binary, "test", "policy-tests.opaal", "--format", "json"], work, {})
+    if record:
+        record("policy-tests", result)
+    view = test_view(success(result, "pure policy tests"))
+    require(view["completeness"] == "complete"
+            and [case["name"] for case in view["cases"]] == POLICY_CASES
+            and all(case["state"] == "passed" for case in view["cases"]),
+            "pure policy inventory or results differ")
+
+
+def saved_cases(binary, work, rows, inventory, *, record=None):
+    observed = []
+    for row in rows:
+        if row["name"] not in inventory["saved_cases"]:
+            continue
+        source = payload(row, "saved")
+        python = python_run(work, stdin=source)
+        standalone = command([binary, "source.opaal"], work, {}, stdin=source)
+        if record:
+            record(f"{row['name']}-python", python)
+            record(f"{row['name']}-standalone", standalone)
+        assert_result(python, row, "Python", python=True)
+        assert_result(standalone, row, "standalone", standalone=True)
+        assert_result(accepted(binary, work, row, stdin=source, observe=record), row, "accepted")
+        observed.append(row["name"])
+    require(observed == inventory["saved_cases"], "saved producer omitted cases")
+    return observed
+
+
 def qualify(binary, inputs, output, *, checker=None, fault_checker=None, preparation_test_binary=None,
             image_test_binary=None, evidence_test_binary=None, process_test_binary=None, cli_test_binary=None,
             posix_test_binary=None, lsp_test_binary=None):
@@ -244,19 +278,9 @@ def qualify(binary, inputs, output, *, checker=None, fault_checker=None, prepara
     require(reports == [json.loads(rows[0]["report"]), json.loads(rows[1]["report"])]
             and b"Checker acquisition failed." in interactive_bytes, "interactive policy differs")
     (output / "interactive.stdout.txt").write_bytes(interactive_bytes)
-    view = test_view(success(command([binary, "test", "policy-tests.opaal", "--format", "json"],
-                                     offline, {}), "pure policy tests"))
-    require(view["counts"]["passed"] == 6, "pure policy inventory differs")
-    observed = {"saved": [], "synthetic_live": [], "real_checker": []}
-    for row in rows:
-        if row["name"] not in inventory["saved_cases"]:
-            continue
-        source = payload(row, "saved")
-        for label, result in (("Python", python_run(offline, stdin=source)),
-                              ("standalone", command([binary, "source.opaal"], offline, {}, stdin=source)),
-                              ("accepted", accepted(binary, offline, row, stdin=source))):
-            assert_result(result, row, label, standalone=label == "standalone", python=label == "Python")
-        observed["saved"].append(row["name"])
+    policy_tests(binary, offline)
+    observed = {"saved": saved_cases(binary, offline, rows, inventory),
+                "synthetic_live": [], "real_checker": []}
     changed = policy_change(binary, offline, next(row for row in rows if row["name"] == "apache-license"))
     timings = {"offline_setup": setup_timing, "saved": repeated(binary, offline, rows[0])}
     if fault_checker or checker:
@@ -296,7 +320,6 @@ def qualify(binary, inputs, output, *, checker=None, fault_checker=None, prepara
             observed["real_checker"].append(name)
         (work / "fixtures/repository.toml").write_bytes((reference / "fixtures/repository.toml").read_bytes())
         timings["live"] = repeated(binary, work, rows[0], tool=checker)
-    require(observed["saved"] == inventory["saved_cases"], "saved producer omitted cases")
     if fault_checker:
         require(observed["synthetic_live"] == inventory["live_cases"], "live producer omitted cases")
     if checker:
