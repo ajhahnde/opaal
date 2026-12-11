@@ -2956,7 +2956,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "a00cfa98ab292140690f656a86e9e707391e48e14cb06ca50065bb4d86026e1b",
+      "sha256": "2f372bcae41e89a0fb96b7d4794a7079af470c9707ebe8a6d60e7aed92e1a567",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3123,8 +3123,8 @@
     },
     {
       "path": "ci/qualify_controlled_native_tools.py",
-      "sha256": "bc81f54bf0a7f7d9f0e4390a7c2cb54ba53360c68d483d8716e5f08e21411dbe",
-      "source_markers": 27,
+      "sha256": "118c32e75435c7d3253587fe54b7de8fe1267d02a972d7dd8ccee332316eee4e",
+      "source_markers": 29,
       "constructors_or_assertions": [
         "accepted",
         "assert_result",
@@ -3133,11 +3133,13 @@
         "main",
         "payload",
         "policy_change",
+        "policy_tests",
         "prepare",
         "python_run",
         "qualify",
         "qualify_archive",
         "repeated",
+        "saved_cases",
         "sha"
       ],
       "role": "mixed-test-buffers",
@@ -3146,7 +3148,7 @@
     },
     {
       "path": "ci/qualify_data_processing.py",
-      "sha256": "b1ff540e9b792481061d98bb479d1bf9557f8224c730a069d8f42423d05a2c94",
+      "sha256": "7ae529fc909ce60b8c79453bc916a82fbe88f23148a9a18713ec1ced738f2647",
       "source_markers": 23,
       "constructors_or_assertions": [
         "command",
@@ -3188,6 +3190,26 @@
       "role": "mixed-test-buffers",
       "reason": "Exact fixture copy/package and named policy/report/evidence/first-use assertions.",
       "assertion": "ci/tests/test_docker_image_checks.py"
+    },
+    {
+      "path": "ci/qualify_installed_package.py",
+      "sha256": "a0bc08f1dbc43d47af0bc2723d9f4ecfa59d24d32ebdce15384d1d1660cc56da",
+      "source_markers": 12,
+      "constructors_or_assertions": [
+        "check_generated_project",
+        "check_installed_program",
+        "check_source",
+        "main",
+        "manager_inventory",
+        "project_hashes",
+        "qualify",
+        "query",
+        "record",
+        "unpack_fixtures"
+      ],
+      "role": "source-infrastructure",
+      "reason": "Replays the saved repository source through the installed package and checks fixture bytes and runtime results.",
+      "assertion": ".github/workflows/ci.yml"
     },
     {
       "path": "ci/qualify_native_evidence.py",
@@ -3444,6 +3466,17 @@
       "assertion": "ci/qualify_standard_io_failures.py"
     },
     {
+      "path": "ci/stage_candidate_package.sh",
+      "sha256": "14ccfe41e4ebd30355107f6b7a56e3811d14262676b5188ec91785677847780c",
+      "source_markers": 0,
+      "constructors_or_assertions": [
+        "install"
+      ],
+      "role": "source-infrastructure",
+      "reason": "Stages native packages and invokes the saved repository replay with the manager-owned programs.",
+      "assertion": ".github/workflows/ci.yml"
+    },
+    {
       "path": "ci/tests/test_candidate_archives.py",
       "sha256": "72e326575f16f263bad6fcef0806065f933491c0cd5c22f2e6ccc0d351bbe019",
       "source_markers": 4,
@@ -3506,8 +3539,8 @@
     },
     {
       "path": "ci/tests/test_check_product.py",
-      "sha256": "01313fb1b0e71277abdc6376c0f50c372c29d87891af8f3c523d0b858eae2a21",
-      "source_markers": 26,
+      "sha256": "4ec08b09ac9c095bfa0bd8bbccdf48e256b12a1f62cf677ea8e31e1a7b98f55f",
+      "source_markers": 27,
       "constructors_or_assertions": [
         "runner",
         "setUp",
@@ -3525,6 +3558,7 @@
         "test_release_candidate_rejects_wrong_cli_version",
         "test_requires_candidate_build_identity_qualification_and_retention",
         "test_requires_every_operational_core_qualification_file",
+        "test_requires_installed_package_cells_and_gate",
         "test_requires_release_archive_qualification_and_retention",
         "test_requires_workspace_tests_in_each_host_job",
         "write",
@@ -3657,6 +3691,18 @@
       "role": "mixed-test-buffers",
       "reason": "Exact fixture copy/package and named policy/report/evidence/first-use assertions.",
       "assertion": "ci/tests/test_docker_image_checks.py"
+    },
+    {
+      "path": "ci/tests/test_installed_package.py",
+      "sha256": "33e0db86ffef8240f40684f316500014bd6f057f4cc514034697b18f31e599c1",
+      "source_markers": 3,
+      "constructors_or_assertions": [
+        "test_native_manager_requires_regular_file_at_owned_path",
+        "test_project_preservation_refuses_a_byte_identical_link"
+      ],
+      "role": "source-infrastructure",
+      "reason": "Checks the regular-file requirement for native executable and project paths.",
+      "assertion": "ci/tests/test_installed_package.py"
     },
     {
       "path": "ci/tests/test_package_release.py",

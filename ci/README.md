@@ -7,6 +7,7 @@ covers building the workspace and choosing everyday checks.
 | --- | --- |
 | Product, repository and dependency policy | [Policy checks](#policy-checks) |
 | Candidate program and fixture packaging | [Candidate archive replay](#replaying-a-candidate-archive) |
+| Manager-owned CLI and server | [Installed package replay](#replaying-an-installed-package) |
 | Formatter, CLI and LSP behavior | [Source formatting](#source-formatting) |
 | Host performance | [Benchmarks](#benchmarks) |
 | Project execution and authority | [Operational core](#operational-core-qualification) |
@@ -37,6 +38,46 @@ bash ci/qualify_candidate_archives.sh linux-arm64 dist
 
 Use `linux-x86_64`, `linux-arm64` or `macos-arm64`. Apply the macOS signing
 step from the workflow before packaging on macOS.
+
+## Replaying an installed package
+
+The required CI check stages the candidate archives in a signed local APT
+repository on Ubuntu 24.04 x86_64 and ARM64, and in a local Homebrew tap on
+macOS ARM64. Each job installs the pair, runs the saved repository checks
+through the manager's executable paths, removes the package, and verifies that
+the generated project survived. The staging package revision is separate from
+the version returned by the CLI and language server.
+
+On a disposable native host, with the candidate and saved fixture archives
+and their sidecars in the same directory, run the staging script as a regular
+user. On Ubuntu it needs Aptly, GnuPG and access to sudo. On macOS it uses the
+installed Homebrew. Keep the report directory outside the checkout.
+
+```sh
+bash ci/stage_candidate_package.sh apt linux-x86_64 /tmp/candidate-archives /tmp/package-replay
+```
+
+For a package already installed by its manager, run the same replay directly.
+Set `--bin-directory` to the manager's bin directory and place it first on
+`PATH`. Use `--manager apt`, `brew`, `rpm`, `pacman` or `nix` with the installed
+package name, qualified formula name, or Nix profile entry. With Nix point the
+bin directory at the profile's link.
+
+```sh
+python3 ci/qualify_installed_package.py \
+  --manager pacman --package opaal-bin --bin-directory /usr/bin \
+  --platform linux-x86_64 --expected-source "$(git rev-parse HEAD)" \
+  --archive "$candidate_archive" --fixtures "$saved_fixture_archive" \
+  --output /tmp/installed-package-replay
+```
+
+The receipt records package ownership, both installed hashes and version
+identities, fixture hashes and command outcomes. It includes the saved pass,
+findings and invalid-input runs. The findings case must exit 1 with the expected
+report. The invalid-input case must exit 1 with empty standard output when run
+as a source file. The receipt includes standard output, standard error and
+exit status for the installed version, language server lifecycle, project
+check, format check, policy tests and saved-case runs.
 
 ## Source formatting
 

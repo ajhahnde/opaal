@@ -134,7 +134,8 @@ def invalid(result: subprocess.CompletedProcess, label: str) -> None:
             f"{label}: expected failure without a report")
 
 
-def language_server(binary: Path, cwd: Path, environment: dict[str, str]) -> None:
+def language_server(binary: Path, cwd: Path, environment: dict[str, str], *,
+                    version: str | None = None, record=None) -> dict:
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}},
         {"jsonrpc": "2.0", "method": "initialized", "params": {}},
@@ -145,7 +146,10 @@ def language_server(binary: Path, cwd: Path, environment: dict[str, str]) -> Non
     for message in messages:
         body = json.dumps(message).encode()
         framed += f"Content-Length: {len(body)}\r\n\r\n".encode() + body
-    output = success(command([binary], cwd, environment, stdin=framed), "language server lifecycle")
+    result = command([binary], cwd, environment, stdin=framed)
+    if record:
+        record("language-server", result)
+    output = success(result, "language server lifecycle")
     responses = []
     while output:
         headers, separator, remaining = output.partition(b"\r\n\r\n")
@@ -160,6 +164,10 @@ def language_server(binary: Path, cwd: Path, environment: dict[str, str]) -> Non
             responses[0]["result"]["serverInfo"]["name"] == "OPAAL Language Server" and
             responses[1] == {"jsonrpc": "2.0", "id": 2, "result": None},
             "language server initialization/shutdown differs")
+    server = responses[0]["result"]["serverInfo"]
+    if version is not None:
+        require(server["version"] == version, "language server version differs")
+    return server
 
 
 # One child per worker gives per-command RSS, rather than the cumulative

@@ -415,13 +415,34 @@ def source_problems(root: Path, *, run: Run = run_command) -> list[str]:
             problems.append("CI does not validate the full macOS performance profile")
         if "--budget-environment host-darwin-arm64" in ci:
             problems.append("CI applies a retained host budget to the shared macOS runner")
-        if not re.search(
-            r"needs:\s*\[foundation, policy, fuzz, operational-core-linux, operational-core-macos, operational-core-linux-arm64, data-processing-linux, data-processing-macos, data-processing-linux-arm64\]",
-            ci,
-        ):
+        required = re.search(r"(?ms)^  required:\n(.*?)(?=^  [\w-]+:|\Z)", ci)
+        needs = re.search(r"(?m)^    needs: \[([^\n]+)\]$", required.group(1)) if required else None
+        required_jobs = {
+            "foundation", "policy", "fuzz", "operational-core-linux", "operational-core-macos",
+            "operational-core-linux-arm64", "data-processing-linux", "data-processing-macos",
+            "data-processing-linux-arm64", "installed-packages",
+        }
+        if needs is None or not required_jobs <= set(needs.group(1).split(", ")):
             problems.append(
-                "CI required aggregate does not require foundation, policy, fuzz, and all qualified operational-core and data-processing hosts"
+                "CI required aggregate is missing source, archive or installed-package jobs"
             )
+        installed = re.search(r"(?ms)^  installed-packages:\n(.*?)(?=^  [\w-]+:|\Z)", ci)
+        if installed is None or not all(
+            token in installed.group(1) for token in (
+                "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+                "actions/download-artifact@", "bash ci/stage_candidate_package.sh", "actions/upload-artifact@",
+            )
+        ):
+            problems.append("CI does not stage and retain exact installed-package candidates")
+        for manager, target, runner, artifact in (
+            ("apt", "linux-x86_64", "ubuntu-24.04", "data-processing-linux"),
+            ("apt", "linux-arm64", "ubuntu-24.04-arm", "data-processing-linux-arm64"),
+            ("brew", "macos-arm64", "macos-26", "data-processing-macos"),
+        ):
+            cell = (f"- manager: {manager}\n            platform: {target}\n"
+                    f"            runner: {runner}\n            artifact: {artifact}\n")
+            if installed is None or cell not in installed.group(1):
+                problems.append(f"CI is missing the installed-package cell for {manager} on {target}")
         for candidate_host, runner, archive_arguments in (
             ("linux", "ubuntu-24.04", "linux-x86_64 dist"),
             ("macos", "macos-26", "macos-arm64 dist"),
