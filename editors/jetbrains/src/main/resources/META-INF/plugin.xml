@@ -1,0 +1,21 @@
+<idea-plugin>
+  <id>org.opaal.jetbrains</id>
+  <name>OPAAL</name>
+  <vendor url="https://opaal-lang.org">OPAAL</vendor>
+  <description>Recognizes OPAAL files and integrates the locally installed OPAAL language server for diagnostics, definition navigation, and formatting.</description>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.lsp</depends>
+  <incompatible-with>com.intellij.modules.androidstudio</incompatible-with>
+  <extensions defaultExtensionNs="com.intellij">
+    <fileType name="OPAAL" implementationClass="org.opaal.jetbrains.OpaalFileType"
+              fieldName="INSTANCE" extensions="opaal"/>
+    <applicationConfigurable id="org.opaal.jetbrains.settings" displayName="OPAAL" parentId="tools"
+                             instance="org.opaal.jetbrains.OpaalConfigurable"/>
+    <notificationGroup id="OPAAL Language Server" displayType="BALLOON"/>
+    <platform.lsp.integrationProvider implementation="org.opaal.jetbrains.OpaalIntegrationProvider"/>
+  </extensions>
+  <projectListeners>
+    <listener class="org.opaal.jetbrains.OpaalIntegrationProvider$RootsListener"
+              topic="com.intellij.openapi.roots.ModuleRootListener"/>
+  </projectListeners>
+</idea-plugin>

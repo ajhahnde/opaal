@@ -15,6 +15,8 @@ All notable changes to OPAAL are documented here.
   highlighting, with language server setup for vim-lsp and Neovim's built-in client.
 - Use `opaal-mode` in Emacs for `.opaal` file recognition, syntax highlighting,
   and comment commands, with optional Eglot setup.
+- Build one JetBrains plugin ZIP for `.opaal` file recognition, diagnostics,
+  definition navigation, and formatting in IntelliJ IDEA and PyCharm.
 
 ### Changed
 

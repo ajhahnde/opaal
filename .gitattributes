@@ -1,3 +1,5 @@
+editors/jetbrains/gradlew.bat text eol=crlf
+
 # Golden text reports retain the empty failures section's final blank line.
 tests/golden/data-processing/valid/empty.expected.txt whitespace=-blank-at-eof
 tests/golden/data-processing/valid/pending.expected.txt whitespace=-blank-at-eof
