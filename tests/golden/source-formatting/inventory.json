@@ -2779,6 +2779,9 @@
       "path": "editors/emacs/README.md"
     },
     {
+      "path": "editors/jetbrains/README.md"
+    },
+    {
       "path": "editors/vim/README.md"
     },
     {

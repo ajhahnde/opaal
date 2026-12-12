@@ -1,0 +1,59 @@
+plugins {
+    id 'java'
+    id 'org.jetbrains.intellij.platform' version '2.20.1'
+}
+
+group = 'org.opaal'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+    intellijPlatform {
+        defaultRepositories()
+    }
+}
+
+def localSdk = providers.gradleProperty('opaal.localIde')
+
+dependencies {
+    intellijPlatform {
+        if (localSdk.present) {
+            local(localSdk.get())
+        } else {
+            intellijIdea('2026.1.4')
+        }
+        pluginVerifier('1.411')
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+intellijPlatform {
+    instrumentCode = false
+    buildSearchableOptions = false
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = '261.26222.65'
+            untilBuild = provider { null }
+        }
+    }
+    pluginVerification {
+        ides {
+            create('IU', '2026.1.4')
+            create('PY', '2026.1.4')
+            create('IU', '2026.3.1')
+            create('PY', '2026.3.1')
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
