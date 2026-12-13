@@ -2974,7 +2974,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "2f372bcae41e89a0fb96b7d4794a7079af470c9707ebe8a6d60e7aed92e1a567",
+      "sha256": "4561ac578053a80c03664aaceb686f7c61baad9ad37dd449ec640d7570c30f20",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3096,7 +3096,7 @@
     },
     {
       "path": "ci/package_release.py",
-      "sha256": "f2d1c004a57378075a2871a56fac8e54942399b9fc0096dcb3738a49572c5029",
+      "sha256": "6a1ec3c40f77e258ebf5b91c643b7f2d950655afd4982fddb4f41a51f9f8619f",
       "source_markers": 2,
       "constructors_or_assertions": [
         "main",

@@ -4,6 +4,8 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+## [1.12.0]
+
 ### Added
 
 - On Linux, start the language server with `--discover-project` to discover
@@ -33,6 +35,7 @@ All notable changes to OPAAL are documented here.
   interpreter path in system library metadata.
 - Give the language server time to exit when IntelliJ IDEA or PyCharm shuts it
   down normally.
+- Reject the JetBrains plugin on IntelliJ IDEA Open Source builds.
 
 ## [1.11.0]
 
