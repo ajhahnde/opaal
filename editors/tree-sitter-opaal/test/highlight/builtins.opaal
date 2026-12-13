@@ -1,0 +1,16 @@
+let latest: Status = status
+#           ^ type.builtin
+#                    ^ variable.builtin
+let number = int(3.0)
+#            ^ function.builtin
+let record = { status: result.status }
+#              ^ property
+#                             ^ property
+which pwd
+# <- function.builtin
+pwd
+# <- function.builtin
+^pwd
+# ^ function
+let external = other::int(2)
+#                     ^ function

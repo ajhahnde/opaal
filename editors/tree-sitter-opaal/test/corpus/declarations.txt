@@ -1,0 +1,225 @@
+================
+Grouped imports and module exports
+================
+
+import {
+    std::list as list,
+    project::context::{root as folder},
+    './policy.opaal'::{inspect},
+}
+export {inspect, public_*}
+export let (lower, upper) = (2, 4)
+export mut visits: Int = 0
+export NAME = 'OPAAL'
+unset NAME
+
+----------------
+
+(source_file
+  (import_statement
+    (import_entry
+      source: (module_name
+        namespace: (identifier)
+        name: (identifier))
+      alias: (identifier))
+    (import_entry
+      source: (module_name
+        namespace: (identifier)
+        name: (identifier))
+      (import_member
+        name: (identifier)
+        alias: (identifier)))
+    (import_entry
+      source: (single_quoted_string)
+      (import_member
+        name: (identifier))))
+  (export_statement
+    (export_member
+      name: (identifier))
+    (export_member
+      name: (identifier)))
+  (export_statement
+    (binding_declaration
+      pattern: (tuple_pattern
+        (identifier)
+        (identifier))
+      value: (tuple_expression
+        (integer)
+        (integer))))
+  (export_statement
+    (binding_declaration
+      pattern: (identifier)
+      type: (type_reference
+        name: (identifier))
+      value: (integer)))
+  (environment_export
+    name: (identifier)
+    value: (single_quoted_string))
+  (unset_statement
+    name: (identifier)))
+
+================
+Nominal types, variants and generic functions
+================
+
+export type Row[T] = { value: T, label: String }
+export enum State[T] { Ready(T), Waiting }
+## Keep the lower value.
+export def lower[T: Equal + Ordered](left: T, right: T) -> T
+{
+    return if left < right { left } else { right }
+}
+let row = Row { value: lower[Int](2, 4), label: 'ready' }
+
+----------------
+
+(source_file
+  (export_statement
+    (type_declaration
+      name: (identifier)
+      (type_parameters
+        (type_parameter
+          name: (identifier)))
+      (type_field
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (type_field
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))))
+  (export_statement
+    (enum_declaration
+      name: (identifier)
+      (type_parameters
+        (type_parameter
+          name: (identifier)))
+      (enum_variant
+        name: (identifier)
+        (type_reference
+          name: (identifier)))
+      (enum_variant
+        name: (identifier))))
+  (comment)
+  (export_statement
+    (function_definition
+      name: (identifier)
+      (type_parameters
+        (type_parameter
+          name: (identifier)
+          (type_constraint
+            (identifier))
+          (type_constraint
+            (identifier))))
+      (parameters
+        (parameter
+          pattern: (identifier)
+          type: (type_reference
+            name: (identifier)))
+        (parameter
+          pattern: (identifier)
+          type: (type_reference
+            name: (identifier))))
+      result: (type_reference
+        name: (identifier))
+      body: (block
+        (return_statement
+          value: (if_expression
+            condition: (binary_expression
+              left: (identifier)
+              right: (identifier))
+            consequence: (value_block
+              (identifier))
+            alternative: (value_block
+              (identifier)))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (nominal_record_expression
+      type: (identifier)
+      (record_field
+        name: (identifier)
+        value: (call_expression
+          function: (identifier)
+          (type_arguments
+            (type_reference
+              name: (identifier)))
+          (arguments
+            (integer)
+            (integer))))
+      (record_field
+        name: (identifier)
+        value: (single_quoted_string)))))
+
+================
+Action effects and task alias
+================
+
+import project::tools as tools
+
+export action inspect(path: Path) -> Bool
+{
+    effects {
+        process.run(tools::checker),
+        stdout.write(),
+    }
+    let result = process::run(tools::checker, ["{path}"])
+    return result.status.code == 0
+}
+
+task check = inspect
+
+----------------
+
+(source_file
+  (import_statement
+    (import_entry
+      source: (module_name
+        namespace: (identifier)
+        name: (identifier))
+      alias: (identifier)))
+  (export_statement
+    (action_definition
+      name: (identifier)
+      (parameters
+        (parameter
+          pattern: (identifier)
+          type: (type_reference
+            name: (identifier))))
+      result: (type_reference
+        name: (identifier))
+      body: (action_block
+        (effects_block
+          (effect
+            family: (identifier)
+            operation: (identifier)
+            (qualified_name
+              namespace: (identifier)
+              member: (identifier)))
+          (effect
+            family: (identifier)
+            operation: (identifier)))
+        (binding_declaration
+          pattern: (identifier)
+          value: (call_expression
+            function: (qualified_name
+              namespace: (identifier)
+              member: (identifier))
+            (arguments
+              (qualified_name
+                namespace: (identifier)
+                member: (identifier))
+              (list_expression
+                (double_quoted_string
+                  (interpolation
+                    value: (identifier)))))))
+        (return_statement
+          value: (binary_expression
+            left: (member_expression
+              object: (member_expression
+                object: (identifier)
+                member: (identifier))
+              member: (identifier))
+            right: (integer))))))
+  (task_definition
+    name: (identifier)
+    action: (identifier)))

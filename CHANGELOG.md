@@ -17,6 +17,8 @@ All notable changes to OPAAL are documented here.
   and comment commands, with optional Eglot setup.
 - Build one JetBrains plugin ZIP for `.opaal` file recognition, diagnostics,
   definition navigation, and formatting in IntelliJ IDEA and PyCharm.
+- Build the OPAAL Tree-sitter grammar for syntax highlighting and symbol tags
+  in clients that load Tree-sitter grammars.
 
 ### Changed
 
