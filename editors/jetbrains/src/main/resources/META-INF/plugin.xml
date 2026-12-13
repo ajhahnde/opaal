@@ -6,6 +6,7 @@
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.lsp</depends>
   <incompatible-with>com.intellij.modules.androidstudio</incompatible-with>
+  <incompatible-with>com.intellij.modules.idea.community</incompatible-with>
   <extensions defaultExtensionNs="com.intellij">
     <fileType name="OPAAL" implementationClass="org.opaal.jetbrains.OpaalFileType"
               fieldName="INSTANCE" extensions="opaal"/>
