@@ -1,0 +1,16 @@
+id = "opaal"
+name = "OPAAL"
+description = "OPAAL syntax highlighting and language server integration."
+version = "0.1.0"
+schema_version = 1
+authors = ["OPAAL contributors"]
+repository = "https://github.com/ajhahnde/opaal"
+
+[grammars.opaal]
+repository = "https://github.com/ajhahnde/opaal.git"
+rev = "86fb6c601609b64bead6394b4b4746e259eafdce"
+path = "editors/tree-sitter-opaal"
+
+[language_servers.opaal-language-server]
+name = "OPAAL Language Server"
+languages = ["OPAAL"]
