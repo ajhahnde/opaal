@@ -2797,6 +2797,12 @@
       "path": "editors/vscode/README.md"
     },
     {
+      "path": "editors/zed/README.md"
+    },
+    {
+      "path": "editors/zed/VERIFY.md"
+    },
+    {
       "path": "examples/README.md"
     },
     {

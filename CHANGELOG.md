@@ -19,6 +19,8 @@ All notable changes to OPAAL are documented here.
   definition navigation, and formatting in IntelliJ IDEA and PyCharm.
 - Build the OPAAL Tree-sitter grammar for syntax highlighting and symbol tags
   in clients that load Tree-sitter grammars.
+- Install the [Zed development extension](editors/zed/) for `.opaal` file
+  recognition, syntax highlighting, diagnostics, definition jumps, and formatting.
 
 ### Changed
 

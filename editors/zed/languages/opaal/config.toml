@@ -1,0 +1,5 @@
+name = "OPAAL"
+grammar = "opaal"
+path_suffixes = ["opaal"]
+line_comments = ["# "]
+tab_size = 4
