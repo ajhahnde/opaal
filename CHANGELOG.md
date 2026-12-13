@@ -27,6 +27,8 @@ All notable changes to OPAAL are documented here.
 
 - Fix standard worker startup on Arch Linux x86_64 by recognizing the glibc
   interpreter path in system library metadata.
+- Give the language server time to exit when IntelliJ IDEA or PyCharm shuts it
+  down normally.
 
 ## [1.11.0]
 
