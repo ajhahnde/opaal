@@ -17,7 +17,7 @@ on:
       - README.md
       - LICENSE
   push:
-    tags: [v1.11.0]
+    tags: [v1.12.0]
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   release-binaries:
     name: Release binaries (${{ matrix.label }})
-    if: github.event_name == 'push' || github.head_ref == 'release/opaal-1.11.0'
+    if: github.event_name == 'push' || github.head_ref == 'release/opaal-1.12.0'
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     strategy:
@@ -91,7 +91,7 @@ jobs:
 
       - name: Verify the release tag
         if: github.event_name == 'push'
-        run: test "${GITHUB_REF_NAME}" = "v1.11.0"
+        run: test "${GITHUB_REF_NAME}" = "v1.12.0"
 
       - name: Verify the release host
         run: test "$(uname -m)" = "${{ matrix.arch }}"
@@ -116,7 +116,7 @@ jobs:
           xcrun vtool -show-build target/release/opaal-language-server
 
       - name: Verify the CLI release identity
-        run: test "$(target/release/opaal --version)" = "opaal 1.11.0"
+        run: test "$(target/release/opaal --version)" = "opaal 1.12.0"
 
       - name: Verify the release candidate boundary
         run: python3 ci/check_product.py release-candidate
@@ -148,19 +148,19 @@ jobs:
           path: |
             dist/release-qualification.json
             dist/release-source-formatting.json
-            dist/opaal-v1.11.0-data-processing.tar.gz
-            dist/opaal-v1.11.0-source-formatting.tar.gz
+            dist/opaal-v1.12.0-data-processing.tar.gz
+            dist/opaal-v1.12.0-source-formatting.tar.gz
           if-no-files-found: error
 
       - name: Upload the exact archive and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: opaal-v1.11.0-${{ matrix.platform }}-${{ env.SOURCE_SHA }}
+          name: opaal-v1.12.0-${{ matrix.platform }}-${{ env.SOURCE_SHA }}
           path: |
-            dist/opaal-v1.11.0-${{ matrix.platform }}.tar.gz
-            dist/opaal-v1.11.0-${{ matrix.platform }}.tar.gz.sha256
+            dist/opaal-v1.12.0-${{ matrix.platform }}.tar.gz
+            dist/opaal-v1.12.0-${{ matrix.platform }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
 
       - name: Record the binary result
-        run: echo "Built and replayed the OPAAL 1.11.0 archive for ${{ matrix.platform }} from $SOURCE_SHA. The operator publishes the checked archive and checksum after all three tag jobs pass." >> "${GITHUB_STEP_SUMMARY}"
+        run: echo "Built and replayed the OPAAL 1.12.0 archive for ${{ matrix.platform }} from $SOURCE_SHA. The operator publishes the checked archive and checksum after all three tag jobs pass." >> "${GITHUB_STEP_SUMMARY}"
