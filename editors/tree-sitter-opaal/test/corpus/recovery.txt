@@ -1,0 +1,828 @@
+================
+Incomplete slice endpoint
+================
+
+let head = items[0:
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (identifier))
+  (ERROR
+    (integer)))
+
+================
+Incomplete value conditional
+================
+
+let answer = if ready { 42 }
+
+----------------
+
+(source_file
+  (ERROR
+    (identifier)
+    (identifier)
+    (value_block
+      (integer))))
+
+================
+Incomplete pipe stage
+================
+
+^build |
+
+----------------
+
+(source_file
+  (job_statement
+    (pipeline
+      left: (command
+        name: (command_name))
+      right: (MISSING identifier))))
+
+================
+Repeated equals before a following binding
+================
+
+let x===
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Equality after a binding type before a following binding
+================
+
+let x: T==1
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    type: (type_reference name: (identifier))
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Equality before a record and a following binding
+================
+
+let value=={field: Int}
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Arrow in place of assignment before a following binding
+================
+
+let x=>1
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Arrow after an index before a following binding
+================
+
+items[0]=>1
+let recovered = 3
+
+----------------
+
+(source_file
+  (indexed_assignment
+    target: (identifier)
+    index: (integer)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Unfinished value after equality before a following binding
+================
+
+let x == a+
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Unfinished value after an arrow within a block
+================
+
+def demo() {
+  let x => -
+  let recovered = 3
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (binding_declaration
+        pattern: (identifier)
+        value: (integer)))))
+
+================
+Quoted semicolon in a malformed assignment value
+================
+
+let x == f(";") +; let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Quoted interpolation in a malformed assignment value
+================
+
+let x == "{f("a#; b")}"; let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Attached hash in a malformed assignment value
+================
+
+let x == @#b; let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Attached hash after an arrow in a malformed assignment value
+================
+
+let x == a=>#b; let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Enclosing block close after a malformed record assignment
+================
+
+def demo() { let x == {field: Int} }
+let recovered = 3
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Complete multiline string in a malformed assignment
+================
+
+let x == "a
+b"
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Unclosed interpolation before a following binding
+================
+
+let x == "{1; let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Balanced multiline record before a following binding in a block
+================
+
+def demo() {
+  let x == {
+    field: 1,
+  }
+  let recovered = 3
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (binding_declaration
+        pattern: (identifier)
+        value: (integer)))))
+
+================
+Unclosed record before a following binding in a block
+================
+
+def demo() {
+  let x == {
+  let recovered = 3
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (binding_declaration
+        pattern: (identifier)
+        value: (integer)))))
+
+================
+Unclosed record before a forced command in a block
+================
+
+def demo() {
+  let x == {
+  ^echo recovered
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (job_statement
+        (command
+          name: (command_name)
+          (command_word
+            (identifier)))))))
+
+================
+Unclosed record before indexed replacement in a block
+================
+
+def demo() {
+  let x == {
+  items[0] = 3
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (indexed_assignment
+        target: (identifier)
+        index: (integer)
+        value: (integer)))))
+
+================
+Incomplete nominal record before indexed replacement in a block
+================
+
+def demo() {
+  let x == Pair{field: 1,
+  items[0] = 3
+}
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (indexed_assignment
+        target: (identifier)
+        index: (integer)
+        value: (integer)))))
+
+================
+Balanced list comprehension in a malformed assignment
+================
+
+let x == [n
+  for n in values
+]
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (invalid_assignment_operator)
+    (invalid_assignment_value)
+    (MISSING "="))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Semicolons inside a malformed assignment value block
+================
+
+def demo() { let x == if true { 1; 2 } else { 3; 4 }; let recovered = 3 }
+
+----------------
+
+(source_file
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (binding_declaration
+        pattern: (identifier)
+        (invalid_assignment_operator)
+        (invalid_assignment_value)
+        (MISSING "="))
+      (binding_declaration
+        pattern: (identifier)
+        value: (integer)))))
+
+================
+Malformed attached-comma tuples and a following binding
+================
+
+let value = (status, b c)
+let value = (status,"b"tail)
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (dynamic_reference)
+      (identifier)
+      (ERROR
+        (identifier))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (dynamic_reference)
+      (ERROR
+        (double_quoted_string))
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Missing tuple item after a dynamic reference
+================
+
+let value = (status,,b)
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (dynamic_reference)
+      (ERROR)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Missing tuple item after a name
+================
+
+let x = (foo,,b)
+let y = 1
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (identifier)
+      (ERROR)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped tuple item before a following binding
+================
+
+let value = (foo,\ )
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (identifier)
+      (ERROR
+        (bare_escape))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped closing parenthesis in a nested tuple
+================
+
+let x = f((name,\))
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (call_expression
+      function: (identifier)
+      (arguments
+        (tuple_expression
+          (identifier)
+          (ERROR
+            (bare_escape))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped closing parenthesis in a standalone tuple
+================
+
+let x = (name,\))
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (identifier)
+      (ERROR
+        (bare_escape))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped space before two closing parentheses
+================
+
+let x = ((name,\ ))
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (tuple_expression
+        (identifier)
+        (ERROR
+          (bare_escape)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped closing parenthesis inside interpolation
+================
+
+let x = "{(name,\))}"
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (double_quoted_string
+      (interpolation
+        value: (tuple_expression
+          (identifier)
+          (ERROR
+            (bare_escape))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Repeated escaped closers before a call closing on the next line
+================
+
+let x = f((in,\)\)
+)
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (call_expression
+      function: (identifier)
+      (arguments
+        (tuple_expression
+          (identifier)
+          (ERROR
+            (bare_escape)
+            (bare_escape))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Escaped closer with two unclosed groups inside a call
+================
+
+let x = f(((name,\))
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (call_expression
+      function: (identifier)
+      (arguments
+        (grouped_expression
+          (tuple_expression
+            (identifier)
+            (ERROR
+              (bare_escape)))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Reserved conditional keyword in a tuple head
+================
+
+let x = (if,b)
+let recovered = 3
+
+----------------
+
+(source_file
+  (ERROR
+    (identifier))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Multiline conditional keyword before a following binding
+================
+
+let x = (if,
+b)
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (ERROR)
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Invalid list with a missing comma and a following binding
+================
+
+let broken = [1 2]
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (list_expression
+      (integer)
+      (ERROR
+        (integer))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Invalid spaced command marker and a following function
+================
+
+^ spaced
+def recovered() { return 7 }
+
+----------------
+
+(source_file
+  (ERROR)
+  (job_statement
+    (identifier))
+  (function_definition
+    name: (identifier)
+    (parameters)
+    body: (block
+      (return_statement
+        value: (integer)))))
+
+================
+Invalid legacy command substitution and a following binding
+================
+
+let broken = $(run)
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    (ERROR
+      (UNEXPECTED '$'))
+    value: (grouped_expression
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Invalid unmatched interpolation brace and a following binding
+================
+
+let broken = "literal } text"
+let recovered = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (double_quoted_string
+      (ERROR
+        (identifier))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))

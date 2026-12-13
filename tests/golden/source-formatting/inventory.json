@@ -2,6 +2,12 @@
   "schema_version": 1,
   "files": [
     {
+      "path": "editors/tree-sitter-opaal/test/highlight/builtins.opaal",
+      "role": "positive",
+      "reason": "Canonical source with contextual highlight assertions for built-in values, types, commands and calls.",
+      "assertion": "editors/tree-sitter-opaal/test/highlight/builtins.opaal"
+    },
+    {
       "path": "examples/image-check/policy-tests.opaal",
       "role": "positive",
       "reason": "Ordinary same-policy pure named case module; checker/formatter and native package tests own behavior.",
@@ -2780,6 +2786,9 @@
     },
     {
       "path": "editors/jetbrains/README.md"
+    },
+    {
+      "path": "editors/tree-sitter-opaal/README.md"
     },
     {
       "path": "editors/vim/README.md"

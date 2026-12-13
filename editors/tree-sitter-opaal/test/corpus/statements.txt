@@ -1,0 +1,323 @@
+================
+Control flow, guarded patterns and recovery blocks
+================
+
+try {
+    match state {
+        State::Ready(Row { value, label: name }) if value > 0 => { print(name) }
+        State::Waiting => { throw 'waiting' }
+    }
+} catch error {
+    let [first, _, ...rest] = failures
+    while failed {
+        first += 1
+        break
+    }
+}
+if ready { print('ready') } else if pending { print('pending') } else { return }
+
+----------------
+
+(source_file
+  (try_statement
+    body: (block
+      (match_statement
+        value: (identifier)
+        (match_arm
+          pattern: (variant_pattern
+            variant: (qualified_name
+              namespace: (identifier)
+              member: (identifier))
+            (record_pattern
+              type: (identifier)
+              (pattern_field
+                name: (identifier))
+              (pattern_field
+                name: (identifier)
+                pattern: (identifier))))
+          guard: (binary_expression
+            left: (identifier)
+            right: (integer))
+          body: (block
+            (job_statement
+              (call_expression
+                function: (identifier)
+                (arguments
+                  (identifier))))))
+        (match_arm
+          pattern: (qualified_name
+            namespace: (identifier)
+            member: (identifier))
+          body: (block
+            (throw_statement
+              value: (single_quoted_string))))))
+    binding: (identifier)
+    handler: (block
+      (binding_declaration
+        pattern: (list_pattern
+          (identifier)
+          (identifier)
+          (rest_pattern
+            name: (identifier)))
+        value: (identifier))
+      (while_statement
+        condition: (identifier)
+        body: (block
+          (assignment
+            target: (identifier)
+            value: (integer))
+          (break_statement)))))
+  (if_statement
+    condition: (identifier)
+    consequence: (block
+      (job_statement
+        (call_expression
+          function: (identifier)
+          (arguments
+            (single_quoted_string)))))
+    (else_clause
+      body: (if_statement
+        condition: (identifier)
+        consequence: (block
+          (job_statement
+            (call_expression
+              function: (identifier)
+              (arguments
+                (single_quoted_string)))))
+        (else_clause
+          body: (block
+            (return_statement)))))))
+
+================
+Command parts, pipes, redirections and foreground continuation
+================
+
+^build first 2>errors second >>output 2>&1 |& ^consume && ^report || ^retry
+^tool 2 > errors
+kill --kill %1
+^'path/tool' "%s" top"{value}".txt ...{items}
+./bin/run --dry-run
+^first & ^second
+echo alpha\ beta \
+    gamma # comment
+
+----------------
+
+(source_file
+  (job_statement
+    (or_chain
+      left: (and_chain
+        left: (pipeline
+          left: (command
+            name: (command_name)
+            (command_word
+              (identifier))
+            (redirection
+              descriptor: (integer)
+              target: (command_word
+                (identifier)))
+            (command_word
+              (identifier))
+            (redirection
+              target: (command_word
+                (identifier)))
+            (redirection
+              descriptor: (integer)
+              target: (integer)))
+          right: (command
+            name: (command_name)))
+        right: (command
+          name: (command_name)))
+      right: (command
+        name: (command_name))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (integer))
+      (redirection
+        target: (command_word
+          (identifier)))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (bare_word))
+      (command_word
+        (bare_word))))
+  (job_statement
+    (command
+      name: (command_name
+        (single_quoted_string))
+      (command_word
+        (double_quoted_string))
+      (command_word
+        (identifier)
+        (double_quoted_string
+          (interpolation
+            value: (identifier)))
+        (bare_word))
+      (command_spread
+        (interpolation
+          value: (identifier)))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (bare_word))))
+  (job_statement
+    (command
+      name: (command_name)))
+  (job_statement
+    (command
+      name: (command_name)))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (identifier)
+        (bare_escape)
+        (bare_word))
+      (line_continuation)
+      (command_word
+        (identifier))))
+  (comment))
+
+================
+Quoted command words and token-boundary comments
+================
+
+# a whole-line comment
+echo value # a trailing comment
+echo issue#42
+echo "# remains text" "$name" "$5" "$"
+echo "\\\"$\n\r\t\0\u{1F680}"
+
+----------------
+
+(source_file
+  (comment)
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (identifier))))
+  (comment)
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (identifier)
+        (bare_word))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (double_quoted_string))
+      (command_word
+        (double_quoted_string))
+      (command_word
+        (double_quoted_string))
+      (command_word
+        (double_quoted_string))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (double_quoted_string
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence))))))
+
+================
+Adjacent parts of command heads
+================
+
+foo{bar} arg
+foo\ bar arg
+^'foo'bar arg
+^foo\ bar arg
+foo "bar" baz
+
+----------------
+
+(source_file
+  (job_statement
+    (command
+      name: (command_name
+        (identifier)
+        (interpolation
+          value: (identifier)))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name
+        (identifier)
+        (bare_escape)
+        (bare_word))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name
+        (single_quoted_string)
+        (bare_word))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name
+        (bare_escape)
+        (bare_word))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name)
+      (command_word
+        (double_quoted_string))
+      (command_word
+        (identifier)))))
+
+================
+Adjacent text after a comma in a command head
+================
+
+foo,"bar"suffix arg
+foo,\ bar arg
+foo,bar arg
+
+----------------
+
+(source_file
+  (job_statement
+    (command
+      name: (command_name
+        (identifier)
+        (bare_word)
+        (double_quoted_string)
+        (bare_word))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name
+        (identifier)
+        (bare_word)
+        (bare_escape)
+        (bare_word))
+      (command_word
+        (identifier))))
+  (job_statement
+    (command
+      name: (command_name
+        (identifier)
+        (bare_word)
+        (bare_word))
+      (command_word
+        (identifier)))))

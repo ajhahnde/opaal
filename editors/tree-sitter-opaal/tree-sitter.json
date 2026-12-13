@@ -1,0 +1,21 @@
+{
+  "grammars": [
+    {
+      "name": "opaal",
+      "scope": "source.opaal",
+      "path": ".",
+      "file-types": ["opaal"],
+      "highlights": "queries/highlights.scm",
+      "tags": "queries/tags.scm"
+    }
+  ],
+  "metadata": {
+    "version": "1.11.0",
+    "license": "MPL-2.0",
+    "description": "Tree-sitter grammar for OPAAL",
+    "links": {
+      "repository": "https://github.com/ajhahnde/opaal"
+    }
+  },
+  "bindings": {}
+}

@@ -1,0 +1,636 @@
+================
+Tuples, slices, index replacement and typed calls
+================
+
+let (first, name): (Int, String) = (1, "ready")
+mut items: List[Int] = [first, ...[2, 3], 4]
+items[0] = 2
+let part = items[0:2]
+let chars = name[0:3]
+let mapped = list::map[Int, Int](part, {|value: Int| -> Int value * 2})
+let picked = -mapped[0] + 2 * 3 == 5
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (tuple_pattern
+      (identifier)
+      (identifier))
+    type: (tuple_type
+      (type_reference
+        name: (identifier))
+      (type_reference
+        name: (identifier)))
+    value: (tuple_expression
+      (integer)
+      (double_quoted_string)))
+  (binding_declaration
+    pattern: (identifier)
+    type: (type_reference
+      name: (identifier)
+      (type_arguments
+        (type_reference
+          name: (identifier))))
+    value: (list_expression
+      (identifier)
+      (list_spread
+        value: (list_expression
+          (integer)
+          (integer)))
+      (integer)))
+  (indexed_assignment
+    target: (identifier)
+    index: (integer)
+    value: (integer))
+  (binding_declaration
+    pattern: (identifier)
+    value: (slice_expression
+      target: (identifier)
+      start: (integer)
+      end: (integer)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (slice_expression
+      target: (identifier)
+      start: (integer)
+      end: (integer)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (call_expression
+      function: (qualified_name
+        namespace: (identifier)
+        member: (identifier))
+      (type_arguments
+        (type_reference
+          name: (identifier))
+        (type_reference
+          name: (identifier)))
+      (arguments
+        (identifier)
+        (closure
+          (parameter
+            pattern: (identifier)
+            type: (type_reference
+              name: (identifier)))
+          result: (type_reference
+            name: (identifier))
+          body: (binary_expression
+            left: (identifier)
+            right: (integer))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (binary_expression
+      left: (binary_expression
+        left: (unary_expression
+          operand: (index_expression
+            target: (identifier)
+            index: (integer)))
+        right: (binary_expression
+          left: (integer)
+          right: (integer)))
+      right: (integer))))
+
+================
+Indexed comprehension and tuple loop binders
+================
+
+let result = [value * 2 for index, (value, label) in rows if index < 3]
+for index, (value, (_, label)) in rows {
+    if (index in 1..=4) { continue }
+    print(label)
+}
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (list_comprehension
+      projection: (binary_expression
+        left: (identifier)
+        right: (integer))
+      (loop_binders
+        index: (identifier)
+        item: (tuple_pattern
+          (identifier)
+          (identifier)))
+      iterable: (identifier)
+      guard: (binary_expression
+        left: (identifier)
+        right: (integer))))
+  (for_statement
+    (loop_binders
+      index: (identifier)
+      item: (tuple_pattern
+        (identifier)
+        (tuple_pattern
+          (identifier)
+          (identifier))))
+    iterable: (identifier)
+    body: (block
+      (if_statement
+        condition: (grouped_expression
+          (binary_expression
+            left: (identifier)
+            right: (binary_expression
+              left: (integer)
+              right: (integer))))
+        consequence: (block
+          (continue_statement)))
+      (job_statement
+        (call_expression
+          function: (identifier)
+          (arguments
+            (identifier)))))))
+
+================
+Quoted and shorthand fields with interpolation
+================
+
+let user = 'reader'
+let note = {user, 'quoted key': "line\n{{ {user.name} }}", "{user}": 0x2a}
+let values = [0o17, 0b1010, 1_000, 2.5e-2, true, null]
+let pair = ((left + 1), right)
+let command = (which ,)
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (single_quoted_string))
+  (binding_declaration
+    pattern: (identifier)
+    value: (record_expression
+      (record_field
+        name: (identifier))
+      (record_field
+        name: (single_quoted_string)
+        value: (double_quoted_string
+          (escape_sequence)
+          (escaped_brace)
+          (interpolation
+            value: (member_expression
+              object: (identifier)
+              member: (identifier)))
+          (escaped_brace)))
+      (record_field
+        name: (double_quoted_string
+          (interpolation
+            value: (identifier)))
+        value: (integer))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (list_expression
+      (integer)
+      (integer)
+      (integer)
+      (float)
+      (boolean)
+      (null)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (grouped_expression
+        (binary_expression
+          left: (identifier)
+          right: (integer)))
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (bare_word))))))
+
+================
+Newlines inside expressions and statement boundaries
+================
+
+let values = [1
+    + 2
+    * 3, 4]
+let result = combine(2
+    + 3, values
+    [0])
+let status = (^first
+    | ^second)
+let first = 1
++2
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (list_expression
+      (binary_expression
+        left: (integer)
+        right: (binary_expression
+          left: (integer)
+          right: (integer)))
+      (integer)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (call_expression
+      function: (identifier)
+      (arguments
+        (binary_expression
+          left: (integer)
+          right: (integer))
+        (index_expression
+          target: (identifier)
+          index: (integer)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (pipeline
+        left: (command
+          name: (command_name))
+        right: (command
+          name: (command_name)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer))
+  (job_statement
+    (unary_expression
+      operand: (integer))))
+
+================
+Value conditional with a dynamic status reference
+================
+
+let code = if status == null { 0 }
+else if status.code < 0 { 1 }
+else { status.code }
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (if_expression
+      condition: (binary_expression
+        left: (dynamic_reference)
+        right: (null))
+      consequence: (value_block
+        (integer))
+      alternative: (if_expression
+        condition: (binary_expression
+          left: (member_expression
+            object: (dynamic_reference)
+            member: (identifier))
+          right: (integer))
+        consequence: (value_block
+          (integer))
+        alternative: (value_block
+          (member_expression
+            object: (dynamic_reference)
+            member: (identifier)))))))
+
+================
+Comments and explicit continuation before operators
+================
+
+let value = (1
+    # add the next term
+    + 2)
+let piped = (ls
+    # collect rows
+    | collect)
+let escaped = (1
+    \
+    + 2)
+let record = {"key"
+    : "value", other
+    : 3}
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (binary_expression
+        left: (integer)
+        (comment)
+        right: (integer))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (pipeline
+        left: (identifier)
+        (comment)
+        right: (identifier))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (binary_expression
+        left: (integer)
+        (line_continuation)
+        right: (integer))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (record_expression
+      (record_field
+        name: (double_quoted_string)
+        value: (double_quoted_string))
+      (record_field
+        name: (identifier)
+        value: (integer)))))
+
+================
+Tuple heads and grouped commands
+================
+
+let attached = (a,b)
+let spaced = (a , b)
+let dangling = (a,)
+let expression = (a + 1 , b)
+let command = (echo {item}, b)
+let record = (Row {item: 1}, b)
+let shorthand = Row {item, next: 1}
+let qualified = (pkg::Row {item}, b)
+let quoted = (a,"b")
+let escaped = (a\,b)
+let command_comma = (which ,)
+let forced_comma = (^printf "%s" ,)
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (identifier)
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (bare_word))
+        (command_word
+          (identifier)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (binary_expression
+        left: (identifier)
+        right: (integer))
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (interpolation
+            value: (identifier))
+          (bare_word))
+        (command_word
+          (identifier)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (nominal_record_expression
+        type: (identifier)
+        (record_field
+          name: (identifier)
+          value: (integer)))
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (nominal_record_expression
+      type: (identifier)
+      (record_field
+        name: (identifier))
+      (record_field
+        name: (identifier)
+        value: (integer))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (nominal_record_expression
+        type: (qualified_name
+          namespace: (identifier)
+          member: (identifier))
+        (record_field
+          name: (identifier)))
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (identifier)
+      (double_quoted_string)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_escape)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (double_quoted_string))
+        (command_word
+          (bare_word))))))
+
+================
+Contextual status in grouped values and commands
+================
+
+let command = (status , b)
+let pair = (status,b)
+let dangling = (status,)
+let value = (status)
+let equals_head = (status=b)
+let arrow_head = (status=>out)
+let repeated_arrow_head = (foo=>=>out)
+let arrow_after_text = (foo=x=>out)
+let comparison = (status==b)
+let literals = (true, false, null)
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name)
+        (command_word
+          (bare_word))
+        (command_word
+          (identifier)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (dynamic_reference)
+      (identifier)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (dynamic_reference)))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (binary_expression
+        left: (dynamic_reference)
+        right: (identifier))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (boolean)
+      (boolean)
+      (null))))
+
+================
+Grouped value conditional with a comma in its condition
+================
+
+let value = (if,b | true { 1 } else { 2 })
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (if_expression
+        condition: (pipeline
+          left: (command
+            name: (command_name))
+          right: (boolean))
+        consequence: (value_block
+          (integer))
+        alternative: (value_block
+          (integer))))))
+
+================
+Redirection after operators in grouped command heads
+================
+
+let equality = (foo=x==>out)
+let inequality = (foo=x!=>out)
+let assignment = (foo=x+=>out)
+let range = (foo=x..=>out)
+let append = (foo=x==>>out)
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word))
+        (redirection
+          target: (command_word
+            (identifier))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word))
+        (redirection
+          target: (command_word
+            (identifier))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word))
+        (redirection
+          target: (command_word
+            (identifier))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word))
+        (redirection
+          target: (command_word
+            (identifier))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (command
+        name: (command_name
+          (identifier)
+          (bare_word)
+          (bare_word))
+        (redirection
+          target: (command_word
+            (identifier)))))))
