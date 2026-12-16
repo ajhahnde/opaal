@@ -56,8 +56,7 @@ function statements($, statement, allowJobs = false) {
   );
 }
 
-function expressions(continued) {
-  const expression = $ => continued ? $._continued_expression : $._expression;
+function expressions(continued, expression = $ => continued ? $._continued_expression : $._expression) {
   const gap = $ => continued ? [continuationLayout($, $._postfix_newline)] : [];
   const binaryGaps = $ => [
     $._equality_newline, $._comparison_newline, $._range_newline, $._sum_newline, $._product_newline,
@@ -94,6 +93,17 @@ function expressions(continued) {
 }
 
 const continuedExpressions = expressions(true);
+const matchSubjectOperations = expressions(true, $ => $._match_subject);
+
+function nonNominalAtoms($) {
+  return [
+    $._literal, $.builtin_reference, $.invalid_builtin_reference,
+    $.grouped_expression, $.tuple_expression,
+    alias($._recovered_tuple, $.tuple_expression), alias($._recovered_group, $.grouped_expression),
+    $.if_expression, $.match_expression, $.closure,
+    $.list_expression, $.list_comprehension, $.record_expression,
+  ];
+}
 
 module.exports = grammar({
   name: 'opaal',
@@ -110,6 +120,10 @@ module.exports = grammar({
   ],
   conflicts: $ => [
     [$._expression, $._continued_expression],
+    [$._non_name_atom, $._match_subject],
+    [$._expression_atom, $._match_subject],
+    [$._expression_atom, $._match_subject, $._match_subject_record],
+    [$._match_subject, $._match_subject_record],
     [$.type_reference, $._expression_atom],
     [$.command],
     [$._recovered_tuple],
@@ -242,7 +256,9 @@ module.exports = grammar({
     loop_binders: $ => seq(optional(seq(field('index', $.identifier), ',', layout($))), field('item', $._loop_pattern)),
     _loop_pattern: $ => choice($.identifier, alias($._loop_tuple, $.tuple_pattern)),
     _loop_tuple: $ => tuple($, $._loop_pattern),
-    match_statement: $ => seq('match', field('value', $._expression), '{', statements($, $.match_arm), '}'),
+    match_statement: $ => prec.dynamic(2, seq(
+      'match', field('value', $._expression), '{', statements($, $.match_arm), '}',
+    )),
     match_arm: $ => seq(
       field('pattern', $._pattern), optional(seq('if', field('guard', $._expression))),
       '=>', layout($), field('body', $.block),
@@ -272,14 +288,7 @@ module.exports = grammar({
       $._name, $._non_name_atom,
       alias($._shorthand_nominal_record, $.nominal_record_expression),
     ),
-    _non_name_atom: $ => choice(
-      $._literal,
-      $.builtin_reference, $.invalid_builtin_reference,
-      $.grouped_expression, $.tuple_expression,
-      alias($._recovered_tuple, $.tuple_expression), alias($._recovered_group, $.grouped_expression),
-      $.if_expression, $.closure,
-      $.list_expression, $.list_comprehension, $.record_expression, $.nominal_record_expression,
-    ),
+    _non_name_atom: $ => choice(...nonNominalAtoms($), $.nominal_record_expression),
     builtin_reference: _ => token(/@[a-zA-Z_][a-zA-Z_0-9]*/),
     // Keep an invalid prefix together during recovery so a valid-looking
     // fragment cannot be highlighted as a builtin.
@@ -316,7 +325,7 @@ module.exports = grammar({
         // The opener inspects the attached comma. The grammar still classifies the head token.
         seq(
           alias($._tuple_or_group_open, '('), layout($),
-          choice($.identifier, $.boolean, $.null, $.if_expression), ',',
+          choice($.identifier, $.boolean, $.null, $.if_expression, $.match_expression), ',',
         ),
         seq('(', layout($), $._tuple_head, layout($), ','),
       ), layout($), commaList($, $._continued_expression), ')',
@@ -325,7 +334,7 @@ module.exports = grammar({
     // parenthesis can also close an enclosing group or call.
     _recovered_tuple: $ => seq(
       alias($._tuple_or_group_open, '('), layout($),
-      choice($.identifier, $.boolean, $.null, $.if_expression),
+      choice($.identifier, $.boolean, $.null, $.if_expression, $.match_expression),
       alias($._invalid_tuple_comma, ','), layout($), $._invalid_tuple_item, $._invalid_tuple_end, optional(')'),
     ),
     _recovered_group: $ => seq('(', layout($), choice(
@@ -335,6 +344,38 @@ module.exports = grammar({
     if_expression: $ => seq(
       'if', field('condition', $._control_chain), field('consequence', $.value_block),
       layout($), 'else', field('alternative', choice($.if_expression, $.value_block)),
+    ),
+    match_expression: $ => seq(
+      'match', field('subject', $._match_subject), layout($), choice(
+        seq('{', repeat($._separator), $.match_expression_arm,
+          repeat(seq(repeat1($._separator), $.match_expression_arm)), repeat($._separator), '}'),
+        $.invalid_match_arm_list,
+      ),
+    ),
+    // Keep an empty arm list local during recovery, including inside a group.
+    invalid_match_arm_list: $ => seq('{', repeat($._separator), '}'),
+    _match_subject: $ => choice(
+      $._name, ...nonNominalAtoms($),
+      alias($._match_subject_record, $.nominal_record_expression),
+      alias($._match_subject_binary, $.binary_expression),
+      alias($._match_subject_unary, $.unary_expression),
+      alias($._match_subject_call, $.call_expression),
+      alias($._match_subject_index, $.index_expression),
+      alias($._match_subject_slice, $.slice_expression),
+      alias($._match_subject_member, $.member_expression),
+    ),
+    _match_subject_record: $ => seq(
+      field('type', $._name), nominalFields($, alias($._explicit_record_field, $.record_field)),
+    ),
+    _match_subject_binary: matchSubjectOperations.binary_expression,
+    _match_subject_unary: matchSubjectOperations.unary_expression,
+    _match_subject_call: matchSubjectOperations.call_expression,
+    _match_subject_index: matchSubjectOperations.index_expression,
+    _match_subject_slice: matchSubjectOperations.slice_expression,
+    _match_subject_member: matchSubjectOperations.member_expression,
+    match_expression_arm: $ => seq(
+      field('pattern', $._pattern), optional(seq('if', field('guard', $._expression))),
+      '=>', layout($), field('value', $.value_block),
     ),
     value_block: $ => seq('{', layout($), $._continued_expression, layout($), '}'),
     closure: $ => seq(

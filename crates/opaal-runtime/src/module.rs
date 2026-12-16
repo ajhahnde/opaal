@@ -710,7 +710,7 @@ pub struct RegisteredModuleSource {
     module: ModuleId,
     source: SourceFile,
     script: Script,
-    if_spans: Vec<Span>,
+    value_selection_spans: Vec<Span>,
     comprehension_spans: Vec<Span>,
     slice_spans: Vec<Span>,
 }
@@ -735,7 +735,7 @@ impl RegisteredModuleSource {
     }
 
     fn intersects_value_expression(&self, span: Span) -> bool {
-        intersects_regions(span, &self.if_spans)
+        intersects_regions(span, &self.value_selection_spans)
             || intersects_regions(span, &self.comprehension_spans)
             || intersects_regions(span, &self.slice_spans)
     }
@@ -2099,6 +2099,10 @@ fn has_contextual_comprehension(expression: &Expression) -> bool {
                     .iter()
                     .any(|arm| has_contextual_comprehension(&arm.value))
         }
+        ExpressionKind::Match(selection) => selection
+            .arms
+            .iter()
+            .any(|arm| has_contextual_comprehension(&arm.value)),
         ExpressionKind::List(items) => items
             .iter()
             .any(|item| has_contextual_comprehension(item.expression())),
@@ -2400,7 +2404,7 @@ impl ResolvedTypeParameter {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NominalVariant {
     name: String,
-    payload: Vec<ValueType>,
+    payload: Arc<[ValueType]>,
     span: Span,
 }
 
@@ -2413,6 +2417,10 @@ impl NominalVariant {
     #[must_use]
     pub fn payload(&self) -> &[ValueType] {
         &self.payload
+    }
+
+    pub(crate) fn shared_payload(&self) -> Arc<[ValueType]> {
+        Arc::clone(&self.payload)
     }
 
     #[must_use]
@@ -2453,6 +2461,7 @@ pub struct NominalType {
     type_parameters: Vec<ResolvedTypeParameter>,
     fields: Vec<NominalTypeField>,
     variants: Vec<NominalVariant>,
+    variant_indices: BTreeMap<String, usize>,
 }
 
 impl NominalType {
@@ -2484,6 +2493,12 @@ impl NominalType {
     #[must_use]
     pub fn variants(&self) -> &[NominalVariant] {
         &self.variants
+    }
+
+    pub(crate) fn variant(&self, name: &str) -> Option<&NominalVariant> {
+        self.variant_indices
+            .get(name)
+            .map(|&index| &self.variants[index])
     }
 }
 
@@ -2930,7 +2945,7 @@ fn validate_module_action_values(
     control: &AnalysisControl,
     errors: &mut Vec<ModuleActionError>,
 ) {
-    let reads = CallableReadCollector::collect(entry.script().statements(), control);
+    let reads = CallableReadCollector::collect(entry.script().statements(), &[], control);
     for read in reads.into_iter().filter(|read| !read.is_callee) {
         if control.is_cancelled() {
             return;
@@ -2991,6 +3006,7 @@ fn validate_callable_definitions(
                         .source()
                         .slice(function.name.span())
                         .expect("function name belongs to its source"),
+                    &function.parameters,
                     &function.body,
                     registry,
                     types,
@@ -3018,6 +3034,7 @@ fn validate_callable_definitions(
                         .source()
                         .slice(action.name.span())
                         .expect("action name belongs to its source"),
+                    &action.parameters,
                     &action.body,
                     registry,
                     types,
@@ -3155,6 +3172,7 @@ fn validate_callable_body(
     entry: &RegisteredModuleSource,
     owner_kind: CallOwnerKind,
     owner_name: &str,
+    parameters: &[opaal_syntax::Parameter],
     body: &Block,
     registry: &ModuleActionRegistry,
     types: &ModuleTypeRegistry,
@@ -3163,7 +3181,7 @@ fn validate_callable_body(
     edges: &mut BTreeMap<ActionKey, Vec<(ActionKey, Span)>>,
     errors: &mut Vec<ModuleActionError>,
 ) {
-    let reads = CallableReadCollector::collect(&body.statements, control);
+    let reads = CallableReadCollector::collect(&body.statements, parameters, control);
     for read in reads {
         if control.is_cancelled() {
             return;
@@ -3306,11 +3324,18 @@ struct CallableReadCollector<'a> {
 }
 
 impl<'a> CallableReadCollector<'a> {
-    fn collect(statements: &[Statement], control: &'a AnalysisControl) -> Vec<CallableRead> {
+    fn collect(
+        statements: &[Statement],
+        parameters: &[opaal_syntax::Parameter],
+        control: &'a AnalysisControl,
+    ) -> Vec<CallableRead> {
         let mut collector = Self {
             reads: Vec::new(),
             control,
         };
+        for parameter in parameters {
+            collector.pattern_selections(&parameter.pattern);
+        }
         collector.statements(statements);
         collector.reads
     }
@@ -3338,7 +3363,10 @@ impl<'a> CallableReadCollector<'a> {
             | StatementKind::Function(_)
             | StatementKind::Action(_)
             | StatementKind::Task(_) => {}
-            StatementKind::Declaration(declaration) => self.expression(&declaration.value),
+            StatementKind::Declaration(declaration) => {
+                self.expression(&declaration.value);
+                self.pattern_selections(&declaration.pattern);
+            }
             StatementKind::IndexedAssignment(assignment) => {
                 self.expression(&assignment.index);
                 self.expression(&assignment.value);
@@ -3372,6 +3400,7 @@ impl<'a> CallableReadCollector<'a> {
             StatementKind::Match(statement) => {
                 self.expression(&statement.value);
                 for arm in &statement.arms {
+                    self.pattern_selections(&arm.pattern);
                     if let Some(guard) = &arm.guard {
                         self.expression(guard);
                     }
@@ -3428,6 +3457,14 @@ impl<'a> CallableReadCollector<'a> {
         }
     }
 
+    fn pattern_selections(&mut self, pattern: &Pattern) {
+        for expression in
+            opaal_syntax::value_matches_in_pattern(pattern, &|| self.control.is_cancelled())
+        {
+            self.expression(expression);
+        }
+    }
+
     fn expression(&mut self, expression: &Expression) {
         if self.control.is_cancelled() {
             return;
@@ -3466,7 +3503,12 @@ impl<'a> CallableReadCollector<'a> {
                 .fields
                 .iter()
                 .for_each(|field| self.expression(&field.value)),
-            ExpressionKind::Closure(closure) => self.chain(&closure.body),
+            ExpressionKind::Closure(closure) => {
+                for parameter in &closure.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.chain(&closure.body);
+            }
             ExpressionKind::GroupedJob(chain) => self.chain(chain),
             ExpressionKind::If(branch) => {
                 for arm in &branch.arms {
@@ -3474,6 +3516,18 @@ impl<'a> CallableReadCollector<'a> {
                     self.expression(&arm.value);
                 }
                 self.expression(&branch.fallback);
+            }
+            ExpressionKind::Match(selection) => {
+                self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    for literal in arm.pattern.literals() {
+                        self.literal(literal);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
+                    self.expression(&arm.value);
+                }
             }
             ExpressionKind::Call(call) => {
                 if matches!(
@@ -3986,7 +4040,17 @@ struct ResolvedBindingType {
     value_type: ValueType,
 }
 
-type ExpressionTypes = BTreeMap<(usize, usize), ValueType>;
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum MatchDomain {
+    Bool,
+    Variant(NominalTypeId),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ExpressionTypes {
+    results: BTreeMap<(usize, usize), ValueType>,
+    match_domains: BTreeMap<(usize, usize), MatchDomain>,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RuntimeBindingTypes {
@@ -4064,7 +4128,7 @@ impl RuntimeTypeContext {
         let mut untyped_mutable = BTreeSet::new();
         let restore_capture_types = !self.cells.is_empty() && {
             let metrics = SyntaxMetrics::for_script(defining_script);
-            !metrics.if_spans.is_empty()
+            !metrics.value_selection_spans.is_empty()
                 || !metrics.loop_spans.is_empty()
                 || !metrics.comprehension_spans.is_empty()
                 || !metrics.slice_spans.is_empty()
@@ -4530,6 +4594,14 @@ impl RuntimeBindingTypes {
     pub(crate) fn expression_type(&self, span: Span) -> Option<&ValueType> {
         self.expression_types_by_source
             .get(&span.source_id())?
+            .results
+            .get(&(span.start(), span.end()))
+    }
+
+    pub(crate) fn match_domain(&self, span: Span) -> Option<&MatchDomain> {
+        self.expression_types_by_source
+            .get(&span.source_id())?
+            .match_domains
             .get(&(span.start(), span.end()))
     }
 
@@ -4893,7 +4965,7 @@ impl RuntimeBindingTypes {
             },
             source: source.clone(),
             script: script.clone(),
-            if_spans: metrics.if_spans,
+            value_selection_spans: metrics.value_selection_spans,
             comprehension_spans: metrics.comprehension_spans,
             slice_spans: metrics.slice_spans,
         };
@@ -5125,7 +5197,7 @@ impl RuntimeBindingTypes {
                     module: standard.clone(),
                     source: standard_source,
                     script: standard_script,
-                    if_spans: Vec::new(),
+                    value_selection_spans: Vec::new(),
                     comprehension_spans: Vec::new(),
                     slice_spans: Vec::new(),
                 };
@@ -5348,7 +5420,7 @@ impl RuntimeBindingTypes {
             return Err(error.diagnostic());
         }
         // Earlier cells contribute imports and schemas. Their live scopes are gone.
-        let legacy_control_evidence = (!entry.if_spans.is_empty()
+        let legacy_control_evidence = (!entry.value_selection_spans.is_empty()
             || !metrics.loop_spans.is_empty()
             || !entry.comprehension_spans.is_empty()
             || !entry.slice_spans.is_empty())
@@ -5405,7 +5477,7 @@ impl RuntimeBindingTypes {
             if legacy_control_evidence
                 && let Some(error) = evidence.errors.iter().find(|error| {
                     let primary = error.primary_span();
-                    span_in_regions(primary, &entry.if_spans)
+                    span_in_regions(primary, &entry.value_selection_spans)
                         || span_in_regions(primary, &metrics.loop_spans)
                         || intersects_regions(primary, &entry.comprehension_spans)
                         || intersects_regions(primary, &entry.slice_spans)
@@ -5436,6 +5508,7 @@ impl RuntimeBindingTypes {
         if !legacy_control_evidence {
             evidence
                 .expression_types
+                .results
                 .retain(|&(start, end), _| in_map(start, end));
         }
         if control.is_cancelled() {
@@ -5883,6 +5956,7 @@ impl<'a> TypeCollector<'a> {
                     type_parameters,
                     fields: Vec::new(),
                     variants: Vec::new(),
+                    variant_indices: BTreeMap::new(),
                 });
         }
         types
@@ -5912,7 +5986,7 @@ impl<'a> TypeCollector<'a> {
                 StatementKind::VariantType(declaration) => {
                     let parameters = self.resolved_type_parameters(&declaration.type_parameters);
                     self.push_type_parameters(&parameters);
-                    let variants = declaration
+                    let variants: Vec<_> = declaration
                         .variants
                         .iter()
                         .map(|variant| NominalVariant {
@@ -5928,6 +6002,13 @@ impl<'a> TypeCollector<'a> {
                     self.type_parameter_scopes.pop();
                     let name = self.text(declaration.name.span()).to_owned();
                     if let Some(nominal) = self.types.nominals.get_mut(&name) {
+                        nominal.variant_indices.clear();
+                        for (index, variant) in variants.iter().enumerate() {
+                            nominal
+                                .variant_indices
+                                .entry(variant.name().to_owned())
+                                .or_insert(index);
+                        }
                         nominal.variants = variants;
                     }
                 }
@@ -5988,7 +6069,8 @@ impl<'a> TypeCollector<'a> {
                 if let Some(value_type) = value_type {
                     self.collect_pattern_bindings(&declaration.pattern, &value_type);
                 }
-                self.expression(&declaration.value)
+                self.expression(&declaration.value)?;
+                self.pattern_selections(&declaration.pattern)
             }
             StatementKind::IndexedAssignment(assignment) => {
                 self.expression(&assignment.index)?;
@@ -6013,6 +6095,7 @@ impl<'a> TypeCollector<'a> {
                         }
                         None => ValueType::Any,
                     };
+                    self.pattern_selections(&parameter.pattern)?;
                     parameters.push(FunctionParameterSignature {
                         name: self.text(parameter.name.span()).to_owned(),
                         declaration_span: parameter.name.span(),
@@ -6087,6 +6170,8 @@ impl<'a> TypeCollector<'a> {
                     self.collect_nominal_pattern_references(&arm.pattern);
                     if let Pattern::Literal(literal) = &arm.pattern {
                         self.literal(literal)?;
+                    } else {
+                        self.pattern_selections(&arm.pattern)?;
                     }
                     if let Some(guard) = &arm.guard {
                         self.expression(guard)?;
@@ -6199,6 +6284,20 @@ impl<'a> TypeCollector<'a> {
                 }
                 self.expression(&branch.fallback)
             }
+            ExpressionKind::Match(selection) => {
+                self.expression(&selection.subject)?;
+                for arm in &selection.arms {
+                    self.collect_nominal_pattern_references(&arm.pattern);
+                    for literal in arm.pattern.literals() {
+                        self.literal(literal)?;
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard)?;
+                    }
+                    self.expression(&arm.value)?;
+                }
+                Ok(())
+            }
             ExpressionKind::Call(call) => {
                 self.expression(&call.callee)?;
                 for type_argument in &call.type_arguments {
@@ -6235,11 +6334,21 @@ impl<'a> TypeCollector<'a> {
                 let value_type = self.resolve_type(annotation);
                 self.collect_pattern_bindings(&parameter.pattern, &value_type);
             }
+            self.pattern_selections(&parameter.pattern)?;
         }
         if let Some(result_type) = &closure.result_type {
             self.resolve_type(result_type);
         }
         self.chain(&closure.body)
+    }
+
+    fn pattern_selections(&mut self, pattern: &Pattern) -> Result<(), Box<ModuleTypeError>> {
+        for expression in
+            opaal_syntax::value_matches_in_pattern(pattern, &|| self.control.is_cancelled())
+        {
+            self.expression(expression)?;
+        }
+        Ok(())
     }
 
     fn collect_pattern_bindings(&mut self, pattern: &Pattern, value_type: &ValueType) {
@@ -6323,7 +6432,7 @@ impl<'a> TypeCollector<'a> {
                     .map(|segment| self.text(segment.span()));
                 let payload_types = constructor
                     .and_then(|name| nominal.variants.iter().find(|variant| variant.name == name))
-                    .map_or(&[][..], |variant| variant.payload.as_slice());
+                    .map_or(&[][..], NominalVariant::payload);
                 let resolved = payload_types
                     .iter()
                     .map(|value_type| substitute_type(value_type, &substitutions))
@@ -6679,6 +6788,27 @@ struct SignatureEvidence {
     inferred_maps: BTreeSet<(usize, usize)>,
 }
 
+enum ClosedMatchDomain<'a> {
+    Bool,
+    Variant(&'a NominalType),
+}
+
+impl ClosedMatchDomain<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bool => 2,
+            Self::Variant(nominal) => nominal.variant_indices.len(),
+        }
+    }
+
+    fn retained(&self) -> MatchDomain {
+        match self {
+            Self::Bool => MatchDomain::Bool,
+            Self::Variant(nominal) => MatchDomain::Variant(nominal.id().clone()),
+        }
+    }
+}
+
 struct SignatureValidator<'a> {
     entry: &'a RegisteredModuleSource,
     sources: &'a ModuleSourceRegistry,
@@ -6692,7 +6822,9 @@ struct SignatureValidator<'a> {
     callback_bindings: RefCell<BTreeMap<(ModuleId, usize), crate::operation::CallbackShape>>,
     operation_types: RefCell<BTreeMap<usize, Vec<ValueType>>>,
     expression_types: RefCell<ExpressionTypes>,
-    in_if_expression: Cell<bool>,
+    untyped_mutable_bindings: RefCell<BTreeSet<(SourceId, usize)>>,
+    checking_match_subject: Cell<bool>,
+    in_value_selection: Cell<bool>,
     in_comprehension: Cell<bool>,
     in_map_body: Cell<bool>,
     unstable_map_input: Cell<Option<bool>>,
@@ -6725,8 +6857,10 @@ impl<'a> SignatureValidator<'a> {
             checking_loop_iterable: Cell::new(false),
             callback_bindings: RefCell::new(BTreeMap::new()),
             operation_types: RefCell::new(BTreeMap::new()),
-            expression_types: RefCell::new(BTreeMap::new()),
-            in_if_expression: Cell::new(false),
+            expression_types: RefCell::new(ExpressionTypes::default()),
+            untyped_mutable_bindings: RefCell::new(BTreeSet::new()),
+            checking_match_subject: Cell::new(false),
+            in_value_selection: Cell::new(false),
             in_comprehension: Cell::new(false),
             in_map_body: Cell::new(false),
             unstable_map_input: Cell::new(None),
@@ -6787,6 +6921,7 @@ impl<'a> SignatureValidator<'a> {
         let result = (|| {
             for (parameter, resolved) in function.parameters.iter().zip(signature.parameters()) {
                 self.validate_pattern(&parameter.pattern, resolved.value_type());
+                self.pattern_selections(&parameter.pattern)?;
             }
             self.function_statements(&function.body.statements, signature, true)?;
             self.function_block_result(&function.body, signature)
@@ -6875,6 +7010,8 @@ impl<'a> SignatureValidator<'a> {
                     }
                     if let Pattern::Literal(literal) = &arm.pattern {
                         self.literal(literal)?;
+                    } else {
+                        self.pattern_selections(&arm.pattern)?;
                     }
                     if let Some(guard) = &arm.guard {
                         self.validate_guard(guard)?;
@@ -7073,6 +7210,15 @@ impl<'a> SignatureValidator<'a> {
                         .annotation(self.entry.module(), annotation.span)
                         .map(ResolvedTypeAnnotation::value_type)
                 });
+                if declaration.mutable && expected.is_none() {
+                    let mut identifiers = Vec::new();
+                    collect_pattern_identifiers(&declaration.pattern, &mut identifiers, None);
+                    self.untyped_mutable_bindings
+                        .borrow_mut()
+                        .extend(identifiers.into_iter().map(|identifier| {
+                            (identifier.span().source_id(), identifier.span().start())
+                        }));
+                }
                 let (actual, unstable, unstable_for_map) = self.observe_inference(|| {
                     self.expression_with_expected_at(
                         &declaration.value,
@@ -7125,6 +7271,7 @@ impl<'a> SignatureValidator<'a> {
                         unstable_for_map,
                     );
                 }
+                self.pattern_selections(&declaration.pattern)?;
                 Ok(())
             }
             StatementKind::IndexedAssignment(assignment) => self.indexed_assignment(assignment),
@@ -7170,6 +7317,8 @@ impl<'a> SignatureValidator<'a> {
                     }
                     if let Pattern::Literal(literal) = &arm.pattern {
                         self.literal(literal)?;
+                    } else {
+                        self.pattern_selections(&arm.pattern)?;
                     }
                     if let Some(guard) = &arm.guard {
                         self.validate_guard(guard)?;
@@ -7634,6 +7783,9 @@ impl<'a> SignatureValidator<'a> {
             }
             ExpressionKind::NominalRecord(record) => self.nominal_record_type(record, expected),
             ExpressionKind::Closure(closure) => {
+                for parameter in &closure.parameters {
+                    self.pattern_selections(&parameter.pattern)?;
+                }
                 let expected = closure.result_type.as_ref().and_then(|annotation| {
                     self.types
                         .annotation(self.entry.module(), annotation.span)
@@ -7685,13 +7837,15 @@ impl<'a> SignatureValidator<'a> {
                 {
                     return Ok(self.lexical_value_type(span));
                 }
-                if !self.entry.if_spans.is_empty() || !self.entry.comprehension_spans.is_empty() {
+                if !self.entry.value_selection_spans.is_empty()
+                    || !self.entry.comprehension_spans.is_empty()
+                {
                     let value_type = match self.value_reference(expression) {
                         Some(reference) => self.reference_type(reference.target()),
                         None => self.outer_value_type(expression),
                     };
                     if let Some(value_type) = value_type
-                        && (self.in_if_expression.get()
+                        && (self.in_value_selection.get()
                             || self.in_comprehension.get()
                             || matches!(value_type, ValueType::List(_)))
                     {
@@ -7705,9 +7859,16 @@ impl<'a> SignatureValidator<'a> {
                 Ok(None)
             }
             ExpressionKind::If(branch) => {
-                let was_in_if = self.in_if_expression.replace(true);
+                let was_in_if = self.in_value_selection.replace(true);
                 let result = self.if_expression(branch, expression.span(), expected, expected_span);
-                self.in_if_expression.set(was_in_if);
+                self.in_value_selection.set(was_in_if);
+                result
+            }
+            ExpressionKind::Match(selection) => {
+                let previous = self.in_value_selection.replace(true);
+                let result =
+                    self.match_expression(selection, expression.span(), expected, expected_span);
+                self.in_value_selection.set(previous);
                 result
             }
             ExpressionKind::Call(call) => self.call(expression.span(), call, expected),
@@ -7884,6 +8045,7 @@ impl<'a> SignatureValidator<'a> {
         if let Some(result) = &result {
             self.expression_types
                 .borrow_mut()
+                .results
                 .insert((span.start(), span.end()), result.clone());
         }
         Ok(result)
@@ -7896,6 +8058,25 @@ impl<'a> SignatureValidator<'a> {
         expected: Option<&ValueType>,
         expected_span: Span,
     ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
+        let arms = branch
+            .arms
+            .iter()
+            .map(|arm| {
+                self.chain(&arm.condition)?;
+                Ok(&arm.value)
+            })
+            .chain(std::iter::once(Ok(&branch.fallback)));
+        self.join_selection_arms(arms, span, expected, expected_span, false)
+    }
+
+    fn join_selection_arms<'expression>(
+        &self,
+        arms: impl Iterator<Item = Result<&'expression Expression, Box<ModuleTypeError>>>,
+        span: Span,
+        expected: Option<&ValueType>,
+        expected_span: Span,
+        is_match: bool,
+    ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
         let expected = expected
             .filter(|value_type| !has_unbound_type_parameters(value_type, &BTreeMap::new()));
         let mut witness: Option<(Option<ValueType>, Span)> = None;
@@ -7903,18 +8084,11 @@ impl<'a> SignatureValidator<'a> {
         let mut dynamic = false;
         let mut unknown = false;
         let mut mismatched = false;
-        let arms = branch
-            .arms
-            .iter()
-            .map(|arm| (Some(&arm.condition), &arm.value))
-            .chain(std::iter::once((None, &branch.fallback)));
-        for (condition, value) in arms {
+        for value in arms {
             if self.control.is_cancelled() {
                 return Ok(None);
             }
-            if let Some(condition) = condition {
-                self.chain(condition)?;
-            }
+            let value = value?;
             let actual = match self
                 .value_reference(value)
                 .and_then(|reference| self.declared_reference_type(reference.target()))
@@ -7928,6 +8102,10 @@ impl<'a> SignatureValidator<'a> {
                     continue;
                 }
                 None if !direct_empty_list(value) => {
+                    unknown = true;
+                    continue;
+                }
+                Some(ValueType::Unknown) if is_match => {
                     unknown = true;
                     continue;
                 }
@@ -7948,16 +8126,7 @@ impl<'a> SignatureValidator<'a> {
                         witness = Some((Some(actual.clone()), value.span()));
                     }
                     Err(conflict) if !mismatched => {
-                        self.errors
-                            .borrow_mut()
-                            .push(ModuleTypeError::IfArmMismatch {
-                                module: self.entry.module().clone(),
-                                span: conflict.span,
-                                related_span: conflict.related_span,
-                                expected: conflict.expected,
-                                actual: conflict.actual,
-                                contextual: false,
-                            });
+                        self.report_arm_conflict(conflict, false, is_match);
                         mismatched = true;
                     }
                     _ => {}
@@ -7987,16 +8156,16 @@ impl<'a> SignatureValidator<'a> {
                     let describe = |ty: Option<&ValueType>| {
                         ty.map_or_else(|| "empty list".to_owned(), ToString::to_string)
                     };
-                    self.errors
-                        .borrow_mut()
-                        .push(ModuleTypeError::IfArmMismatch {
-                            module: self.entry.module().clone(),
+                    self.report_arm_conflict(
+                        TupleArmConflict {
                             span: tuple_mismatch_span(value, other, actual.as_ref()),
                             related_span,
                             expected: describe(other),
                             actual: describe(actual.as_ref()),
-                            contextual: expected.is_some(),
-                        });
+                        },
+                        expected.is_some(),
+                        is_match,
+                    );
                     mismatched = true;
                 }
             } else if witness.as_ref().is_none_or(|(known, _)| known.is_none()) {
@@ -8016,11 +8185,43 @@ impl<'a> SignatureValidator<'a> {
         };
         let mut types = self.expression_types.borrow_mut();
         if let Some(joined) = &joined {
-            types.insert((span.start(), span.end()), joined.clone());
+            types
+                .results
+                .insert((span.start(), span.end()), joined.clone());
         } else {
-            types.remove(&(span.start(), span.end()));
+            types.results.remove(&(span.start(), span.end()));
         }
         Ok(joined)
+    }
+
+    fn report_arm_conflict(&self, conflict: TupleArmConflict, contextual: bool, is_match: bool) {
+        let TupleArmConflict {
+            span,
+            related_span,
+            expected,
+            actual,
+        } = conflict;
+        let module = self.entry.module().clone();
+        let error = if is_match {
+            ModuleTypeError::MatchArmMismatch {
+                module,
+                span,
+                related_span,
+                expected,
+                actual,
+                contextual,
+            }
+        } else {
+            ModuleTypeError::IfArmMismatch {
+                module,
+                span,
+                related_span,
+                expected,
+                actual,
+                contextual,
+            }
+        };
+        self.errors.borrow_mut().push(error);
     }
 
     fn value_reference(&self, expression: &Expression) -> Option<&ModuleNameReference> {
@@ -8040,7 +8241,7 @@ impl<'a> SignatureValidator<'a> {
     }
 
     fn outer_value_type_at(&self, span: Span) -> Option<ValueType> {
-        self.outer_value_type_with_observation(span, true)
+        self.outer_value_type_with_observation(span, !self.checking_match_subject.get())
     }
 
     fn outer_value_type_with_observation(&self, span: Span, observe: bool) -> Option<ValueType> {
@@ -8123,6 +8324,7 @@ impl<'a> SignatureValidator<'a> {
             let span = argument.span();
             self.expression_types
                 .borrow_mut()
+                .results
                 .insert((span.start(), span.end()), actual.clone());
         }
     }
@@ -8165,7 +8367,17 @@ impl<'a> SignatureValidator<'a> {
 
     fn declaration_type(&self, module: &ModuleId, declaration_span: Span) -> Option<ValueType> {
         let declared = self.types.binding_type(module, declaration_span);
-        let stable_only = self.checking_loop_iterable.get() || self.in_map_body.get();
+        if self.checking_match_subject.get()
+            && self
+                .untyped_mutable_bindings
+                .borrow()
+                .contains(&(declaration_span.source_id(), declaration_span.start()))
+        {
+            return None;
+        }
+        let stable_only = self.checking_loop_iterable.get()
+            || self.in_map_body.get()
+            || self.checking_match_subject.get();
         if stable_only && declared.is_some() {
             return declared.cloned();
         }
@@ -8232,7 +8444,7 @@ impl<'a> SignatureValidator<'a> {
                 .map(|variant| (nominal, variant))
         });
         let Some((nominal, variant)) = variant else {
-            if (self.in_if_expression.get() || self.in_comprehension.get())
+            if (self.in_value_selection.get() || self.in_comprehension.get())
                 && self.operation_for_qualified(name).is_none()
             {
                 self.errors
@@ -8671,11 +8883,7 @@ impl<'a> SignatureValidator<'a> {
                 let Some(constructor) = pattern.constructor.segments.last() else {
                     return;
                 };
-                let Some(variant) = nominal
-                    .variants()
-                    .iter()
-                    .find(|variant| variant.name() == self.text(constructor.span()))
-                else {
+                let Some(variant) = nominal.variant(self.text(constructor.span())) else {
                     return;
                 };
                 let substitutions = nominal
@@ -8693,8 +8901,26 @@ impl<'a> SignatureValidator<'a> {
     }
 
     fn validate_guard(&self, guard: &Expression) -> Result<(), Box<ModuleTypeError>> {
+        self.check_guard_type(guard, false)
+    }
+
+    fn pattern_selections(&self, pattern: &Pattern) -> Result<(), Box<ModuleTypeError>> {
+        for expression in
+            opaal_syntax::value_matches_in_pattern(pattern, &|| self.control.is_cancelled())
+        {
+            self.expression(expression)?;
+        }
+        Ok(())
+    }
+
+    fn check_guard_type(
+        &self,
+        guard: &Expression,
+        is_match_expression: bool,
+    ) -> Result<(), Box<ModuleTypeError>> {
         if let Some(actual) = self.expression(guard)?
             && !matches!(actual, ValueType::Any | ValueType::Bool)
+            && !(is_match_expression && actual == ValueType::Unknown)
         {
             self.errors
                 .borrow_mut()
@@ -8808,11 +9034,7 @@ impl<'a> SignatureValidator<'a> {
                 let Some(constructor) = pattern.constructor.segments.last() else {
                     return false;
                 };
-                let Some(variant) = nominal
-                    .variants()
-                    .iter()
-                    .find(|variant| variant.name() == self.text(constructor.span()))
-                else {
+                let Some(variant) = nominal.variant(self.text(constructor.span())) else {
                     return false;
                 };
                 if variant.payload().len() != pattern.payload.len() {
@@ -8912,6 +9134,215 @@ impl<'a> SignatureValidator<'a> {
                 });
         }
         Ok(())
+    }
+
+    fn match_expression(
+        &self,
+        selection: &opaal_syntax::MatchExpression,
+        span: Span,
+        expected: Option<&ValueType>,
+        expected_span: Span,
+    ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
+        let previous = self.checking_match_subject.replace(true);
+        let subject_type = self.observe_inference(|| self.expression(&selection.subject));
+        self.checking_match_subject.set(previous);
+        let (subject_type, unstable, observed) = subject_type?;
+        let domain = if unstable || observed {
+            None
+        } else {
+            match subject_type.as_ref() {
+                Some(ValueType::Bool) => Some(ClosedMatchDomain::Bool),
+                Some(ValueType::Nominal { id, .. }) => self
+                    .types
+                    .nominal(id.module(), id.name())
+                    .filter(|nominal| {
+                        nominal.kind() == NominalTypeKind::Variant && !nominal.variants().is_empty()
+                    })
+                    .map(ClosedMatchDomain::Variant),
+                _ => None,
+            }
+        };
+        let mut covered = BTreeMap::new();
+        let mut exhausted_at = None;
+        let mut used_catch_all = false;
+        let mut invalid_pattern = false;
+        let arms = selection.arms.iter().map(|arm| {
+            if self.control.is_cancelled() {
+                return Ok(&arm.value);
+            }
+            let before_pattern = self.errors.borrow().len();
+            let ty = subject_type.as_ref().unwrap_or(&ValueType::Unknown);
+            let valid = self.validate_pattern(&arm.pattern, ty)
+                && self.validate_match_pattern_entities(&arm.pattern, ty);
+            if valid {
+                self.record_pattern_inference(&arm.pattern, ty, unstable, observed);
+            }
+            for literal in arm.pattern.literals() {
+                self.literal(literal)?;
+            }
+            if valid && self.errors.borrow().len() == before_pattern {
+                let case = match (&domain, &arm.pattern) {
+                    (Some(ClosedMatchDomain::Bool), Pattern::Literal(literal)) => {
+                        match literal.kind() {
+                            LiteralKind::Boolean(true) => Some("true"),
+                            LiteralKind::Boolean(false) => Some("false"),
+                            _ => None,
+                        }
+                    }
+                    (Some(ClosedMatchDomain::Variant(_)), Pattern::Variant(variant)) => variant
+                        .constructor
+                        .segments
+                        .last()
+                        .map(|name| self.text(name.span())),
+                    _ => None,
+                };
+                let earlier_case = case.and_then(|case| covered.get(case).copied());
+                if let Some(covering_span) = earlier_case.or(exhausted_at) {
+                    self.errors
+                        .borrow_mut()
+                        .push(ModuleTypeError::UnreachableMatchArm {
+                            module: self.entry.module().clone(),
+                            arm_span: arm.span,
+                            covering_span,
+                        });
+                } else if arm.guard.is_none() {
+                    let is_total_pattern = |pattern: &Pattern| {
+                        matches!(pattern, Pattern::Binding(_) | Pattern::Wildcard(_))
+                    };
+                    if is_total_pattern(&arm.pattern) {
+                        used_catch_all = true;
+                        exhausted_at = Some(arm.span);
+                    } else if let Some(case) = case
+                        && match &arm.pattern {
+                            Pattern::Variant(variant) => {
+                                variant.payload.iter().all(is_total_pattern)
+                            }
+                            _ => true,
+                        }
+                    {
+                        covered.insert(case, arm.span);
+                        if domain
+                            .as_ref()
+                            .is_some_and(|domain| covered.len() == domain.len())
+                        {
+                            exhausted_at = Some(arm.span);
+                        }
+                    }
+                }
+            } else {
+                invalid_pattern = true;
+            }
+            if let Some(guard) = &arm.guard {
+                self.check_guard_type(guard, true)?;
+            }
+            Ok(&arm.value)
+        });
+        let result = self.join_selection_arms(arms, span, expected, expected_span, true)?;
+        if self.control.is_cancelled() {
+            return Ok(None);
+        }
+        let key = (span.start(), span.end());
+        let mut types = self.expression_types.borrow_mut();
+        types.match_domains.remove(&key);
+        if !invalid_pattern && !used_catch_all {
+            if exhausted_at.is_some()
+                && let Some(domain) = &domain
+            {
+                types.match_domains.insert(key, domain.retained());
+            } else {
+                let (missing, declaration_span) = match domain {
+                    Some(ClosedMatchDomain::Bool) => (
+                        ["false", "true"]
+                            .into_iter()
+                            .filter(|name| !covered.contains_key(name))
+                            .map(str::to_owned)
+                            .collect(),
+                        None,
+                    ),
+                    Some(ClosedMatchDomain::Variant(nominal)) => (
+                        nominal
+                            .variants()
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, variant)| {
+                                nominal.variant_indices.get(variant.name()) == Some(index)
+                                    && !covered.contains_key(variant.name())
+                            })
+                            .map(|(_, variant)| variant.name().to_owned())
+                            .collect(),
+                        Some(nominal.declaration_span()),
+                    ),
+                    None => (Vec::new(), None),
+                };
+                self.errors
+                    .borrow_mut()
+                    .push(ModuleTypeError::NonExhaustiveMatchExpression {
+                        module: self.entry.module().clone(),
+                        subject_span: selection.subject.span(),
+                        missing,
+                        declaration_span,
+                    });
+            }
+        }
+        Ok(result)
+    }
+
+    fn validate_match_pattern_entities(&self, pattern: &Pattern, subject_type: &ValueType) -> bool {
+        let mut patterns = vec![pattern];
+        while let Some(pattern) = patterns.pop() {
+            if self.control.is_cancelled() {
+                return false;
+            }
+            let valid = match pattern {
+                Pattern::Tuple(tuple) => {
+                    patterns.extend(tuple.elements.iter().rev());
+                    true
+                }
+                Pattern::List(list) => {
+                    patterns.extend(list.elements.iter().rev());
+                    true
+                }
+                Pattern::NominalRecord(record) => {
+                    patterns.extend(record.fields.iter().rev().map(|field| &field.pattern));
+                    self.nominal_for_qualified(&record.name)
+                        .is_some_and(|nominal| {
+                            nominal.kind() == NominalTypeKind::Record
+                                && record.fields.iter().all(|field| {
+                                    nominal
+                                        .fields()
+                                        .iter()
+                                        .any(|schema| schema.name() == self.text(field.name.span()))
+                                })
+                        })
+                }
+                Pattern::Variant(variant) => {
+                    patterns.extend(variant.payload.iter().rev());
+                    self.nominal_for_qualified_prefix(&variant.constructor)
+                        .is_some_and(|nominal| {
+                            nominal.kind() == NominalTypeKind::Variant
+                                && variant.constructor.segments.last().is_some_and(|name| {
+                                    nominal
+                                        .variant(self.text(name.span()))
+                                        .is_some_and(|schema| {
+                                            schema.payload().len() == variant.payload.len()
+                                        })
+                                })
+                        })
+                }
+                Pattern::Binding(_) | Pattern::Wildcard(_) | Pattern::Literal(_) => true,
+            };
+            if !valid {
+                self.errors
+                    .borrow_mut()
+                    .push(ModuleTypeError::PatternTypeMismatch {
+                        module: self.entry.module().clone(),
+                        pattern_span: pattern_span(pattern),
+                        value_type: subject_type.clone(),
+                    });
+                return false;
+            }
+        }
+        true
     }
 
     fn binary_type(
@@ -9091,7 +9522,7 @@ impl<'a> SignatureValidator<'a> {
         let Some((signature_module, signature)) = resolved else {
             let check_call = reference.is_some()
                 || matches!(call.callee.kind(), ExpressionKind::Qualified(_))
-                || self.in_if_expression.get()
+                || self.in_value_selection.get()
                 || self.in_comprehension.get();
             let actual = if simple_callee && check_call {
                 self.expression(&call.callee)?
@@ -9885,6 +10316,7 @@ impl<'a> SignatureValidator<'a> {
             self.inferred_maps.borrow_mut().insert(key);
             self.expression_types
                 .borrow_mut()
+                .results
                 .insert(key, result.clone());
         }
         Ok(Some(result))
@@ -10021,6 +10453,7 @@ impl<'a> SignatureValidator<'a> {
         if let Some(ty) = &result {
             self.expression_types
                 .borrow_mut()
+                .results
                 .insert((span.start(), span.end()), ty.clone());
         }
         Ok(result)
@@ -10940,34 +11373,47 @@ impl<'a> ReferenceResolver<'a> {
         visible_from: usize,
         mutable: bool,
     ) -> Result<(), Box<ModuleNameError>> {
+        self.pattern_with_visibility(pattern, Some(visible_from), mutable)
+    }
+
+    fn pattern_with_visibility(
+        &mut self,
+        pattern: &Pattern,
+        visible_from: Option<usize>,
+        mutable: bool,
+    ) -> Result<(), Box<ModuleNameError>> {
         match pattern {
-            Pattern::Binding(identifier) => self.declare(identifier.span(), visible_from, mutable),
+            Pattern::Binding(identifier) => {
+                let span = identifier.span();
+                self.declare(span, visible_from.unwrap_or(span.end()), mutable)
+            }
             Pattern::Literal(literal) => self.literal(literal),
             Pattern::Wildcard(_) => Ok(()),
             Pattern::Tuple(pattern) => {
                 for element in &pattern.elements {
-                    self.pattern(element, visible_from, mutable)?;
+                    self.pattern_with_visibility(element, visible_from, mutable)?;
                 }
                 Ok(())
             }
             Pattern::List(pattern) => {
                 for element in &pattern.elements {
-                    self.pattern(element, visible_from, mutable)?;
+                    self.pattern_with_visibility(element, visible_from, mutable)?;
                 }
                 if let Some(rest) = pattern.rest {
-                    self.declare(rest.span(), visible_from, mutable)?;
+                    let span = rest.span();
+                    self.declare(span, visible_from.unwrap_or(span.end()), mutable)?;
                 }
                 Ok(())
             }
             Pattern::NominalRecord(pattern) => {
                 for field in &pattern.fields {
-                    self.pattern(&field.pattern, visible_from, mutable)?;
+                    self.pattern_with_visibility(&field.pattern, visible_from, mutable)?;
                 }
                 Ok(())
             }
             Pattern::Variant(pattern) => {
                 for payload in &pattern.payload {
-                    self.pattern(payload, visible_from, mutable)?;
+                    self.pattern_with_visibility(payload, visible_from, mutable)?;
                 }
                 Ok(())
             }
@@ -11120,6 +11566,29 @@ impl<'a> ReferenceResolver<'a> {
                     self.expression(&arm.value)?;
                 }
                 self.expression(&branch.fallback)?;
+                if self.outer_scope.is_some() && self.conditional_error.is_none() {
+                    self.conditional_error = self
+                        .errors
+                        .get(prior_errors)
+                        .map(ModuleNameError::diagnostic);
+                }
+                Ok(())
+            }
+            ExpressionKind::Match(selection) => {
+                let prior_errors = self.errors.len();
+                self.expression(&selection.subject)?;
+                for arm in &selection.arms {
+                    self.push_scope(arm.span);
+                    let result = (|| {
+                        self.pattern_with_visibility(&arm.pattern, None, false)?;
+                        if let Some(guard) = &arm.guard {
+                            self.expression(guard)?;
+                        }
+                        self.expression(&arm.value)
+                    })();
+                    self.pop_scope();
+                    result?;
+                }
                 if self.outer_scope.is_some() && self.conditional_error.is_none() {
                     self.conditional_error = self
                         .errors
@@ -11647,7 +12116,7 @@ impl ModuleSourceRegistry {
             module,
             source,
             script,
-            if_spans: metrics.if_spans,
+            value_selection_spans: metrics.value_selection_spans,
             comprehension_spans: metrics.comprehension_spans,
             slice_spans: metrics.slice_spans,
         });
@@ -11955,7 +12424,10 @@ impl<'a> StaticEffectAnalyzer<'a> {
             | StatementKind::Function(_)
             | StatementKind::Action(_)
             | StatementKind::Task(_) => {}
-            StatementKind::Declaration(declaration) => self.expression(&declaration.value),
+            StatementKind::Declaration(declaration) => {
+                self.expression(&declaration.value);
+                self.pattern_selections(&declaration.pattern);
+            }
             StatementKind::IndexedAssignment(assignment) => {
                 self.expression(&assignment.index);
                 self.expression(&assignment.value);
@@ -11984,6 +12456,8 @@ impl<'a> StaticEffectAnalyzer<'a> {
                 for arm in &statement.arms {
                     if let Pattern::Literal(literal) = &arm.pattern {
                         self.literal(literal);
+                    } else {
+                        self.pattern_selections(&arm.pattern);
                     }
                     if let Some(guard) = &arm.guard {
                         self.expression(guard);
@@ -12294,6 +12768,20 @@ impl<'a> StaticEffectAnalyzer<'a> {
                 self.expression(&branch.fallback);
                 self.internal_value = previous;
             }
+            ExpressionKind::Match(selection) => {
+                let previous = std::mem::replace(&mut self.internal_value, true);
+                self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    for literal in arm.pattern.literals() {
+                        self.literal(literal);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
+                    self.expression(&arm.value);
+                }
+                self.internal_value = previous;
+            }
             ExpressionKind::Call(call) => {
                 for argument in &call.arguments {
                     self.expression(argument);
@@ -12352,6 +12840,9 @@ impl<'a> StaticEffectAnalyzer<'a> {
                     if parameter.callback().is_some() {
                         if let ExpressionKind::Closure(closure) = argument.kind() {
                             let previous = std::mem::replace(&mut self.function_body, true);
+                            for parameter in &closure.parameters {
+                                self.pattern_selections(&parameter.pattern);
+                            }
                             self.chain(&closure.body);
                             self.function_body = previous;
                         } else {
@@ -12424,16 +12915,15 @@ impl<'a> StaticEffectAnalyzer<'a> {
         if !self.active_functions.insert(key.clone()) {
             return;
         }
-        let body = self.sources.script(&module).and_then(|script| {
+        let definition = self.sources.script(&module).and_then(|script| {
             script.statements().iter().find_map(|statement| {
                 let StatementKind::Function(function) = statement.kind() else {
                     return None;
                 };
-                (function.name.span() == declaration_span)
-                    .then_some(function.body.statements.clone())
+                (function.name.span() == declaration_span).then(|| function.clone())
             })
         });
-        if let Some(body) = body {
+        if let Some(definition) = definition {
             let defining_source = self
                 .sources
                 .source(&module)
@@ -12442,7 +12932,10 @@ impl<'a> StaticEffectAnalyzer<'a> {
             let previous_module = std::mem::replace(&mut self.module, module);
             let previous_source = std::mem::replace(&mut self.source, defining_source);
             let previous_context = std::mem::replace(&mut self.function_body, true);
-            self.statements(&body);
+            for parameter in &definition.parameters {
+                self.pattern_selections(&parameter.pattern);
+            }
+            self.statements(&definition.body.statements);
             self.function_body = previous_context;
             self.module = previous_module;
             self.source = previous_source;
@@ -12451,6 +12944,14 @@ impl<'a> StaticEffectAnalyzer<'a> {
         }
         self.active_functions.remove(&key);
         self.visited_functions.insert(key);
+    }
+
+    fn pattern_selections(&mut self, pattern: &Pattern) {
+        for expression in
+            opaal_syntax::value_matches_in_pattern(pattern, &|| self.control.is_cancelled())
+        {
+            self.expression(expression);
+        }
     }
 
     fn literal(&mut self, literal: &opaal_syntax::Literal) {
@@ -12601,7 +13102,10 @@ impl<'a> StaticPipelineAnalyzer<'a> {
             | StatementKind::ModuleExport(_)
             | StatementKind::NominalType(_)
             | StatementKind::VariantType(_) => {}
-            StatementKind::Declaration(declaration) => self.expression(&declaration.value),
+            StatementKind::Declaration(declaration) => {
+                self.expression(&declaration.value);
+                self.pattern_selections(&declaration.pattern);
+            }
             StatementKind::IndexedAssignment(assignment) => {
                 self.expression(&assignment.index);
                 self.expression(&assignment.value);
@@ -12612,8 +13116,18 @@ impl<'a> StaticPipelineAnalyzer<'a> {
                     self.expression(value);
                 }
             }
-            StatementKind::Function(function) => self.statements(&function.body.statements),
-            StatementKind::Action(action) => self.statements(&action.body.statements),
+            StatementKind::Function(function) => {
+                for parameter in &function.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.statements(&function.body.statements);
+            }
+            StatementKind::Action(action) => {
+                for parameter in &action.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.statements(&action.body.statements);
+            }
             StatementKind::Task(_) => {}
             StatementKind::If(statement) => self.if_statement(statement),
             StatementKind::While(statement) => {
@@ -12629,6 +13143,8 @@ impl<'a> StaticPipelineAnalyzer<'a> {
                 for arm in &statement.arms {
                     if let Pattern::Literal(literal) = &arm.pattern {
                         self.literal(literal);
+                    } else {
+                        self.pattern_selections(&arm.pattern);
                     }
                     if let Some(guard) = &arm.guard {
                         self.expression(guard);
@@ -13130,6 +13646,18 @@ impl<'a> StaticPipelineAnalyzer<'a> {
                 }
                 self.expression(&branch.fallback);
             }
+            ExpressionKind::Match(selection) => {
+                self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    for literal in arm.pattern.literals() {
+                        self.literal(literal);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
+                    self.expression(&arm.value);
+                }
+            }
             ExpressionKind::Call(call) => {
                 self.expression(&call.callee);
                 for argument in &call.arguments {
@@ -13158,7 +13686,18 @@ impl<'a> StaticPipelineAnalyzer<'a> {
         if self.control.is_cancelled() {
             return;
         }
+        for parameter in &closure.parameters {
+            self.pattern_selections(&parameter.pattern);
+        }
         self.chain(&closure.body);
+    }
+
+    fn pattern_selections(&mut self, pattern: &Pattern) {
+        for expression in
+            opaal_syntax::value_matches_in_pattern(pattern, &|| self.control.is_cancelled())
+        {
+            self.expression(expression);
+        }
     }
 
     fn literal(&mut self, literal: &opaal_syntax::Literal) {
@@ -13499,7 +14038,7 @@ impl ModuleProgram {
             control,
             visited_functions: BTreeSet::new(),
         };
-        let body = self.sources.script(module).and_then(|script| {
+        let definition = self.sources.script(module).and_then(|script| {
             script
                 .statements()
                 .iter()
@@ -13507,16 +14046,19 @@ impl ModuleProgram {
                     StatementKind::Function(function)
                         if function.name.span() == signature.declaration_span() =>
                     {
-                        Some(&function.body)
+                        Some(function)
                     }
                     _ => None,
                 })
         });
-        if let Some(body) = body {
+        if let Some(definition) = definition {
             analyzer
                 .active_functions
                 .insert((module.clone(), signature.declaration_span().start()));
-            analyzer.statements(&body.statements);
+            for parameter in &definition.parameters {
+                analyzer.pattern_selections(&parameter.pattern);
+            }
+            analyzer.statements(&definition.body.statements);
         } else {
             analyzer
                 .summary
@@ -14685,7 +15227,7 @@ fn analysis_issue_count(issues: &[ModuleAnalysisIssue]) -> u64 {
 struct SyntaxMetrics {
     nodes: u64,
     type_depth: u64,
-    if_spans: Vec<Span>,
+    value_selection_spans: Vec<Span>,
     loop_spans: Vec<Span>,
     comprehension_spans: Vec<Span>,
     slice_spans: Vec<Span>,
@@ -14697,7 +15239,7 @@ impl SyntaxMetrics {
         let mut metrics = Self {
             nodes: 1,
             type_depth: 0,
-            if_spans: Vec::new(),
+            value_selection_spans: Vec::new(),
             loop_spans: Vec::new(),
             comprehension_spans: Vec::new(),
             slice_spans: Vec::new(),
@@ -14881,26 +15423,33 @@ impl SyntaxMetrics {
     }
 
     fn pattern(&mut self, pattern: &Pattern) {
+        self.pattern_nodes(pattern);
+        for expression in opaal_syntax::value_matches_in_pattern(pattern, &|| false) {
+            self.expression(expression);
+        }
+    }
+
+    fn pattern_nodes(&mut self, pattern: &Pattern) {
         self.nodes += 1;
         match pattern {
             Pattern::Tuple(pattern) => {
                 for element in &pattern.elements {
-                    self.pattern(element);
+                    self.pattern_nodes(element);
                 }
             }
             Pattern::List(pattern) => {
                 for element in &pattern.elements {
-                    self.pattern(element);
+                    self.pattern_nodes(element);
                 }
             }
             Pattern::NominalRecord(pattern) => {
                 for field in &pattern.fields {
-                    self.pattern(&field.pattern);
+                    self.pattern_nodes(&field.pattern);
                 }
             }
             Pattern::Variant(pattern) => {
                 for payload in &pattern.payload {
-                    self.pattern(payload);
+                    self.pattern_nodes(payload);
                 }
             }
             Pattern::Wildcard(_) | Pattern::Literal(_) | Pattern::Binding(_) => {}
@@ -14995,11 +15544,11 @@ impl SyntaxMetrics {
             ExpressionKind::If(branch) => {
                 let span = expression.span();
                 if self
-                    .if_spans
+                    .value_selection_spans
                     .last()
                     .is_none_or(|outer| outer.end() < span.end())
                 {
-                    self.if_spans.push(span);
+                    self.value_selection_spans.push(span);
                 }
                 let mut depth = 1;
                 for arm in &branch.arms {
@@ -15008,6 +15557,31 @@ impl SyntaxMetrics {
                     depth = depth.max(self.expression(&arm.value));
                 }
                 depth.max(self.expression(&branch.fallback))
+            }
+            ExpressionKind::Match(selection) => {
+                let span = expression.span();
+                if self
+                    .value_selection_spans
+                    .last()
+                    .is_none_or(|outer| outer.end() < span.end())
+                {
+                    self.value_selection_spans.push(span);
+                }
+                let mut depth = self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    self.nodes += 1;
+                    self.pattern_nodes(&arm.pattern);
+                    for literal in arm.pattern.literals() {
+                        if let LiteralKind::DoubleQuoted(parts) = literal.kind() {
+                            self.word_parts(parts);
+                        }
+                    }
+                    if let Some(guard) = &arm.guard {
+                        depth = depth.max(self.expression(guard));
+                    }
+                    depth = depth.max(self.expression(&arm.value));
+                }
+                depth
             }
             ExpressionKind::Call(call) => {
                 self.has_inline_map_candidate |= call.arguments.len() == 2
@@ -15664,6 +16238,14 @@ pub enum ModuleTypeError {
         actual: String,
         contextual: bool,
     },
+    MatchArmMismatch {
+        module: ModuleId,
+        span: Span,
+        related_span: Span,
+        expected: String,
+        actual: String,
+        contextual: bool,
+    },
     ListSpreadValueMismatch {
         module: ModuleId,
         span: Span,
@@ -15784,6 +16366,12 @@ pub enum ModuleTypeError {
         missing: Vec<String>,
         declaration_span: Span,
     },
+    NonExhaustiveMatchExpression {
+        module: ModuleId,
+        subject_span: Span,
+        missing: Vec<String>,
+        declaration_span: Option<Span>,
+    },
 }
 
 impl ModuleTypeError {
@@ -15800,6 +16388,7 @@ impl ModuleTypeError {
             | Self::OperationGenericArity { module, .. }
             | Self::ArgumentMismatch { module, .. }
             | Self::IfArmMismatch { module, .. }
+            | Self::MatchArmMismatch { module, .. }
             | Self::DuplicateNominalField { module, .. }
             | Self::UnknownNominalField { module, .. }
             | Self::MissingNominalField { module, .. }
@@ -15829,7 +16418,8 @@ impl ModuleTypeError {
             | Self::GuardMismatch { module, .. }
             | Self::PatternTypeMismatch { module, .. }
             | Self::UnreachableMatchArm { module, .. }
-            | Self::NonExhaustiveMatch { module, .. } => module,
+            | Self::NonExhaustiveMatch { module, .. }
+            | Self::NonExhaustiveMatchExpression { module, .. } => module,
         }
     }
 
@@ -15856,7 +16446,8 @@ impl ModuleTypeError {
                 construction_span, ..
             } => *construction_span,
             Self::ResultMismatch { result_span, .. } => *result_span,
-            Self::IfArmMismatch { span, .. } => *span,
+            Self::IfArmMismatch { span, .. } | Self::MatchArmMismatch { span, .. } => *span,
+            Self::NonExhaustiveMatchExpression { subject_span, .. } => *subject_span,
             Self::ListSpreadValueMismatch { span, .. }
             | Self::SpreadValueMismatch { span, .. }
             | Self::SpreadElementMismatch { span, .. }
@@ -16049,16 +16640,32 @@ impl ModuleTypeError {
                 actual,
                 contextual,
                 ..
-            } => Diagnostic::new(Severity::Error, "SIG025", self.to_string())
-                .with_primary(*span, format!("this arm supplies `{actual}`"))
-                .with_secondary(
-                    *related_span,
-                    if *contextual {
-                        format!("this context expects `{expected}`")
-                    } else {
-                        format!("this arm supplies `{expected}`")
-                    },
-                ),
+            }
+            | Self::MatchArmMismatch {
+                span,
+                related_span,
+                expected,
+                actual,
+                contextual,
+                ..
+            } => Diagnostic::new(
+                Severity::Error,
+                if matches!(self, Self::IfArmMismatch { .. }) {
+                    "SIG025"
+                } else {
+                    "SIG034"
+                },
+                self.to_string(),
+            )
+            .with_primary(*span, format!("this arm supplies `{actual}`"))
+            .with_secondary(
+                *related_span,
+                if *contextual {
+                    format!("this context expects `{expected}`")
+                } else {
+                    format!("this arm supplies `{expected}`")
+                },
+            ),
             Self::ListSpreadValueMismatch { span, actual, .. }
             | Self::SpreadValueMismatch { span, actual, .. } => {
                 Diagnostic::new(Severity::Error, "SIG020", self.to_string()).with_primary(
@@ -16213,6 +16820,25 @@ impl ModuleTypeError {
                     format!("missing unguarded variants: {}", missing.join(", ")),
                 )
                 .with_secondary(*declaration_span, "closed variant type declared here"),
+            Self::NonExhaustiveMatchExpression {
+                subject_span,
+                missing,
+                declaration_span,
+                ..
+            } => {
+                let label = if missing.is_empty() {
+                    "add an unguarded wildcard or binding arm".to_owned()
+                } else {
+                    format!("missing unguarded cases: {}", missing.join(", "))
+                };
+                let diagnostic = Diagnostic::new(Severity::Error, "SIG033", self.to_string())
+                    .with_primary(*subject_span, label);
+                if let Some(span) = declaration_span {
+                    diagnostic.with_secondary(*span, "closed variant type declared here")
+                } else {
+                    diagnostic
+                }
+            }
         }
     }
 }
@@ -16227,6 +16853,15 @@ impl fmt::Display for ModuleTypeError {
                     formatter,
                     "if expression arm supplies `{actual}`, expected `{expected}`"
                 )
+            }
+            Self::MatchArmMismatch {
+                expected, actual, ..
+            } => write!(
+                formatter,
+                "match expression arm supplies `{actual}`, expected `{expected}`"
+            ),
+            Self::NonExhaustiveMatchExpression { .. } => {
+                formatter.write_str("match expression is not exhaustive")
             }
             Self::UnknownType { module, name, .. } => write!(
                 formatter,

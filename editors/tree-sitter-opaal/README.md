@@ -29,6 +29,9 @@ tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/hig
 tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/tags.scm ../../examples/repository-check/tasks.opaal
 tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../tests/opaal-foundation/language/explicit-builtins/*.opaal
 tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../tests/golden/source-formatting/explicit-builtins/standalone.opaal
+tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../tests/golden/source-formatting/match-expressions/after.opaal
+tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/highlights.scm ../../tests/golden/source-formatting/match-expressions/after.opaal
+tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/tags.scm ../../tests/golden/source-formatting/match-expressions/after.opaal
 ```
 
 The corpus checks tree structure for valid source and recovery around syntax

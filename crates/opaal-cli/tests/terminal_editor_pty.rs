@@ -774,6 +774,40 @@ fn named_declaration_continues_through_separate_body_and_can_be_cancelled() {
 }
 
 #[test]
+fn match_value_waits_for_the_enclosing_group_and_can_be_cancelled() {
+    let mut pty = Pty::spawn(OPAAL);
+    pty.wait_for(">> ");
+    for line in [
+        "(match true {",
+        "true => { 'selected' }",
+        "false => { 'skipped' }",
+        "}",
+    ] {
+        let mark = pty.mark();
+        pty.send(line.as_bytes());
+        pty.send(b"\r");
+        pty.wait_for_from(mark, "...> ");
+        assert!(!pty.rendered_from(mark).contains("\r\nselected\r\n"));
+    }
+    let mark = pty.mark();
+    pty.send(b")\r");
+    pty.wait_for_from(mark, "\r\nselected\r\n");
+    let text = pty.await_prompt_after("\r\nselected\r\n");
+    assert_eq!(text.matches("\r\nselected\r\n").count(), 1);
+    assert!(!text.contains("\r\nskipped\r\n"));
+
+    let mark = pty.mark();
+    pty.send(b"let cancelled = match true {\r");
+    pty.wait_for_from(mark, "...> ");
+    let cancel_mark = pty.mark();
+    pty.send(b"\x03");
+    pty.await_prompt(cancel_mark);
+    pty.send(b"(cancelled)\r");
+    pty.await_prompt_after("command `cancelled` is reserved");
+    exit_cleanly(&mut pty);
+}
+
+#[test]
 fn unicode_graphemes_and_multiline_movement_reach_the_real_portable_editor() {
     let mut pty = Pty::spawn(FIXTURE);
     pty.wait_for(">> ");

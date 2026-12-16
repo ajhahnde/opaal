@@ -35,6 +35,7 @@ pub use source::{
 };
 pub use tuple_depth::{
     MAX_COMPREHENSION_DEPTH, MAX_TUPLE_DEPTH, TupleDepthError, check_tuple_depth,
+    value_matches_in_pattern,
 };
 
 /// Stable package identifier for the syntax crate.

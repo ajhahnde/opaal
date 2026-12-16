@@ -1,0 +1,11 @@
+export def test_pattern_effect() -> Bool
+{
+    return match ["inner", "inner"] {
+        ["other", "{@env('OPAAL_MATCH_EXAMPLE')}"] => {
+            false
+        }
+        _ => {
+            true
+        }
+    }
+}

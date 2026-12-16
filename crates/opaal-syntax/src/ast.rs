@@ -641,6 +641,28 @@ pub enum Pattern {
     Variant(VariantPattern),
 }
 
+impl Pattern {
+    /// Visits literal operands in the order in which the pattern can evaluate them.
+    pub fn literals(&self) -> impl Iterator<Item = &Literal> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(pattern) = pending.pop() {
+                match pattern {
+                    Self::Literal(literal) => return Some(literal),
+                    Self::List(list) => pending.extend(list.elements.iter().rev()),
+                    Self::Tuple(tuple) => pending.extend(tuple.elements.iter().rev()),
+                    Self::NominalRecord(record) => {
+                        pending.extend(record.fields.iter().rev().map(|field| &field.pattern));
+                    }
+                    Self::Variant(variant) => pending.extend(variant.payload.iter().rev()),
+                    Self::Wildcard(_) | Self::Binding(_) => {}
+                }
+            }
+            None
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ListPattern {
     pub elements: Vec<Pattern>,
@@ -717,6 +739,7 @@ pub enum ExpressionKind {
     Closure(Closure),
     GroupedJob(Box<ConditionalChain>),
     If(Box<IfExpression>),
+    Match(Box<MatchExpression>),
     Call(CallExpression),
     Index(IndexExpression),
     Slice(Box<SliceExpression>),
@@ -759,6 +782,21 @@ pub struct IfExpression {
 pub struct IfExpressionArm {
     pub condition: ConditionalChain,
     pub value: Expression,
+}
+
+/// A subject and its ordered single-value arms.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MatchExpression {
+    pub subject: Expression,
+    pub arms: Vec<MatchExpressionArm>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MatchExpressionArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expression>,
+    pub value: Expression,
+    pub span: Span,
 }
 
 /// One list-literal slot, retaining the explicit spread marker separately.

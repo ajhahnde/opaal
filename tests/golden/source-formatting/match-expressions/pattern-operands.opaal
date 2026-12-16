@@ -1,0 +1,12 @@
+let key = "outer"
+let label = match ["inner", "inner"] {
+    [key, "{key}"] => {
+        key
+    }
+    _ => {
+        "unmatched"
+    }
+}
+if label != "inner" || key != "outer" {
+    throw "unexpected pattern binding"
+}

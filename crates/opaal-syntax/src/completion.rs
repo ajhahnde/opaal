@@ -117,9 +117,12 @@ pub fn completion_target(source: &str, cursor: usize) -> Option<CompletionTarget
     let active = ActiveWord::at(source, &tokens, cursor, import_group, separator)?;
     let prior = significant_before(&tokens, active.range.start);
     let stage = current_stage(&prior);
+    let match_operand = crate::parser::match_operand_context(&source_file, &tokens, cursor);
     let context = if import_group && is_path_spelling(&active) {
         path_context(source, &tokens, &active)
-    } else if scan_conditionals(&prior, false).unwrap_or(false) || in_bracket_operand {
+    } else if match_operand
+        .unwrap_or_else(|| scan_conditionals(&prior, false).unwrap_or(false) || in_bracket_operand)
+    {
         CompletionContext::Expression
     } else if prior.last().is_some_and(|token| {
         matches!(
@@ -225,7 +228,7 @@ fn scan_conditionals(tokens: &[&Token], recover: bool) -> Result<bool, SyntaxCla
             if recover
                 && (kind == TokenKind::Delimiter(Delimiter::RightBrace)
                     || matches!(kind, TokenKind::Keyword(keyword)
-                        if !matches!(keyword, Keyword::If | Keyword::Null | Keyword::True | Keyword::False)))
+                        if !matches!(keyword, Keyword::If | Keyword::Match | Keyword::Null | Keyword::True | Keyword::False)))
             {
                 return Err(conditional_error(token.span(), "expected an expression"));
             }

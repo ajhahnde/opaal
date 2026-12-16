@@ -26,9 +26,9 @@ use opaal_syntax::{
     AndChain, Assignment, BinaryOperator, Block, CallExpression, Closure, CommandItemKind,
     ConditionalChain, ControlTransfer, Declaration, ElseBranch, EnvironmentStatement, Expression,
     ExpressionKind, ForStatement, FunctionDefinition, IfStatement, ListItem, Literal, LiteralKind,
-    MatchArm, MatchStatement, Parameter, Pattern, Pipeline, RecordKey, RedirectionKind, Script,
-    SourceFile, Span, StageKind, Statement, StatementKind, TryStatement, UnaryOperator,
-    WhileStatement, Word, WordPart, WordPartKind,
+    MatchArm, MatchExpression, MatchStatement, Parameter, Pattern, Pipeline, RecordKey,
+    RedirectionKind, Script, SourceFile, Span, StageKind, Statement, StatementKind, TryStatement,
+    UnaryOperator, WhileStatement, Word, WordPart, WordPartKind,
 };
 
 mod data_operations;
@@ -39,7 +39,9 @@ mod string_operations;
 
 use crate::glob::{DEFAULT_GLOB_ENTRY_LIMIT, GlobPattern};
 use crate::intrinsic::{Builtin, ExpressionIntrinsic};
-use crate::module::{ActionId, ModuleId, ResolvedTypeParameter, RuntimeBindingTypes, ValueType};
+use crate::module::{
+    ActionId, MatchDomain, ModuleId, ResolvedTypeParameter, RuntimeBindingTypes, ValueType,
+};
 use crate::operation::{self, OperationError};
 use crate::operational::ModuleError as OperationalModuleError;
 use crate::operational::source::{
@@ -404,6 +406,8 @@ pub enum RuntimeErrorKind {
     ReturnOutsideFunction,
     /// A `match` whose scrutinee matched no arm.
     NoMatchingArm,
+    /// A finite match proof did not describe the evaluated subject.
+    MatchSubjectTypeMismatch { message: String },
     /// A declaration, parameter, or loop destructuring pattern that did not match.
     PatternMismatch,
     /// A nominal constructor did not match its declared record or variant schema.
@@ -682,6 +686,7 @@ impl RuntimeErrorKind {
             | Self::NotIterable { .. }
             | Self::LoopIndexOverflow
             | Self::PatternMismatch
+            | Self::MatchSubjectTypeMismatch { .. }
             | Self::NominalConstruction { .. }
             | Self::GenericInstantiation { .. }
             | Self::NotCallable { .. }
@@ -823,6 +828,7 @@ impl fmt::Display for RuntimeErrorKind {
             }
             Self::ReturnOutsideFunction => formatter.write_str("`return` used outside a function"),
             Self::NoMatchingArm => formatter.write_str("no match arm matched the value"),
+            Self::MatchSubjectTypeMismatch { message } => formatter.write_str(message),
             Self::PatternMismatch => formatter.write_str("value does not match the pattern"),
             Self::NominalConstruction { message } => formatter.write_str(message),
             Self::GenericInstantiation { message } => formatter.write_str(message),
@@ -2102,7 +2108,8 @@ pub fn evaluate_in_environment(
         Err(
             opaal_syntax::TupleDepthError::Exceeded(span)
             | opaal_syntax::TupleDepthError::ComprehensionExceeded(span)
-            | opaal_syntax::TupleDepthError::SliceExceeded(span),
+            | opaal_syntax::TupleDepthError::SliceExceeded(span)
+            | opaal_syntax::TupleDepthError::MatchExceeded(span),
         ) => {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::ResourceBudgetExceeded,
@@ -2838,6 +2845,13 @@ enum Flow {
     Return(FlowValue, Span),
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PatternAdmission {
+    Ordinary,
+    ValidateBinding,
+    ValueMatch,
+}
+
 struct FlowValue {
     value: Value,
     span: Span,
@@ -3161,7 +3175,7 @@ impl Evaluator<'_, '_> {
                 &mut staged,
                 mutability,
                 pattern_type.as_ref(),
-                false,
+                PatternAdmission::Ordinary,
             )? {
                 return Err(self.error(RuntimeErrorKind::PatternMismatch, declaration.name.span()));
             }
@@ -3524,7 +3538,7 @@ impl Evaluator<'_, '_> {
             scope,
             BindingMutability::Immutable,
             element_type,
-            true,
+            PatternAdmission::ValidateBinding,
         )? {
             return Err(self.error(
                 RuntimeErrorKind::PatternMismatch,
@@ -3553,6 +3567,92 @@ impl Evaluator<'_, '_> {
             }
         }
         Err(self.error(RuntimeErrorKind::NoMatchingArm, statement.value.span()))
+    }
+
+    fn match_expression(
+        &mut self,
+        selection: &MatchExpression,
+        span: Span,
+        scope: &mut ScopeStack,
+        expected: Option<&ValueType>,
+    ) -> Eval<Value> {
+        let subject_span = selection.subject.span();
+        let subject = self.expression(&selection.subject, scope)?;
+        self.check_cancel(subject_span)?;
+        self.check_match_domain(span, &subject, subject_span)?;
+        let mut subject_type = None;
+        for arm in &selection.arms {
+            self.check_cancel(arm.span)?;
+            self.charge(arm.span)?;
+            if subject_type.is_none()
+                && matches!(
+                    arm.pattern,
+                    Pattern::Binding(_) | Pattern::List(_) | Pattern::Tuple(_)
+                )
+            {
+                subject_type = Some(self.complete_value_type(&subject, subject_span)?);
+            }
+            scope.push();
+            let outcome = (|| {
+                if !self.pattern_matches(
+                    &arm.pattern,
+                    &subject,
+                    scope,
+                    BindingMutability::Immutable,
+                    subject_type.as_ref().and_then(Option::as_ref),
+                    PatternAdmission::ValueMatch,
+                )? {
+                    return Ok(None);
+                }
+                if let Some(guard) = &arm.guard {
+                    self.check_cancel(guard.span())?;
+                    let value = self.expression(guard, scope)?;
+                    if !self.expect_condition(&value, guard.span())? {
+                        return Ok(None);
+                    }
+                }
+                self.check_cancel(arm.value.span())?;
+                self.expression_with_expected(&arm.value, scope, expected)
+                    .map(Some)
+            })();
+            scope.pop().expect("an arm pushes exactly one frame");
+            if let Some(value) = outcome? {
+                return Ok(value);
+            }
+        }
+        Err(self.error(RuntimeErrorKind::NoMatchingArm, subject_span))
+    }
+
+    fn check_match_domain(&self, span: Span, subject: &Value, subject_span: Span) -> Eval<()> {
+        let expected = match self.binding_types.match_domain(span) {
+            None => return Ok(()),
+            Some(MatchDomain::Bool) if matches!(subject, Value::Bool(_)) => return Ok(()),
+            Some(MatchDomain::Bool) => "Bool".to_owned(),
+            Some(MatchDomain::Variant(id)) => {
+                if let Value::Variant(variant) = subject
+                    && variant.id() == id
+                    && self
+                        .binding_types
+                        .nominal_by_id(id)
+                        .is_some_and(|nominal| nominal.variant(variant.constructor()).is_some())
+                {
+                    return Ok(());
+                }
+                format!("a constructor of {}", id.name())
+            }
+        };
+        let actual = match subject {
+            Value::Variant(variant) => {
+                format!("{}::{}", variant.id().name(), variant.constructor())
+            }
+            value => value.family_name().to_owned(),
+        };
+        Err(self.error(
+            RuntimeErrorKind::MatchSubjectTypeMismatch {
+                message: format!("match subject is {actual}, expected {expected}"),
+            },
+            subject_span,
+        ))
     }
 
     fn try_statement(&mut self, statement: &TryStatement, scope: &mut ScopeStack) -> Eval<Flow> {
@@ -3623,7 +3723,7 @@ impl Evaluator<'_, '_> {
             scope,
             BindingMutability::Immutable,
             subject_type.as_ref(),
-            false,
+            PatternAdmission::Ordinary,
         )? {
             return Ok(None);
         }
@@ -3645,8 +3745,13 @@ impl Evaluator<'_, '_> {
         scope: &mut ScopeStack,
         mutability: BindingMutability,
         expected_type: Option<&ValueType>,
-        meter_type_checks: bool,
+        admission: PatternAdmission,
     ) -> Eval<bool> {
+        if admission == PatternAdmission::ValueMatch {
+            let span = crate::module::pattern_span(pattern);
+            self.check_cancel(span)?;
+            self.charge(span)?;
+        }
         match pattern {
             Pattern::Wildcard(_) => Ok(true),
             Pattern::Literal(literal) => {
@@ -3656,7 +3761,7 @@ impl Evaluator<'_, '_> {
             Pattern::Binding(identifier) => {
                 let span = identifier.span();
                 // A loop binds the item even when an inferred type no longer describes it.
-                let expected_type = if meter_type_checks
+                let expected_type = if admission == PatternAdmission::ValidateBinding
                     && let Some(expected) = expected_type
                     && !self.validate_operation_value(expected, subject, span)?
                 {
@@ -3683,14 +3788,16 @@ impl Evaluator<'_, '_> {
                 for (index, (element, value)) in
                     pattern.elements.iter().zip(values.iter()).enumerate()
                 {
-                    self.charge(pattern.span)?;
+                    if admission != PatternAdmission::ValueMatch {
+                        self.charge(pattern.span)?;
+                    }
                     if !self.pattern_matches(
                         element,
                         value,
                         scope,
                         mutability,
                         types.get(index),
-                        meter_type_checks,
+                        admission,
                     )? {
                         return Ok(false);
                     }
@@ -3718,7 +3825,7 @@ impl Evaluator<'_, '_> {
                         scope,
                         mutability,
                         element_type,
-                        meter_type_checks,
+                        admission,
                     )? {
                         return Ok(false);
                     }
@@ -3790,7 +3897,7 @@ impl Evaluator<'_, '_> {
                         scope,
                         mutability,
                         expected.as_ref(),
-                        meter_type_checks,
+                        admission,
                     )? {
                         return Ok(false);
                     }
@@ -3813,7 +3920,6 @@ impl Evaluator<'_, '_> {
                 let Some((nominal, constructor)) = self
                     .binding_types
                     .qualified_variant(self.source.id(), &segments)
-                    .map(|(nominal, constructor)| (nominal.clone(), constructor.to_owned()))
                 else {
                     return Ok(false);
                 };
@@ -3830,23 +3936,24 @@ impl Evaluator<'_, '_> {
                     .map(|(parameter, argument)| (parameter.name().to_owned(), argument.clone()))
                     .collect::<BTreeMap<_, _>>();
                 let payload_types = nominal
-                    .variants()
-                    .iter()
-                    .find(|variant| variant.name() == constructor)
-                    .map_or(&[][..], |variant| variant.payload());
+                    .variant(constructor)
+                    .map(|variant| variant.shared_payload());
                 for (index, (pattern, subject)) in
                     pattern.payload.iter().zip(value.payload()).enumerate()
                 {
-                    let expected = payload_types.get(index).map(|value_type| {
-                        crate::module::substitute_type(value_type, &substitutions)
-                    });
+                    let expected = payload_types
+                        .as_deref()
+                        .and_then(|types| types.get(index))
+                        .map(|value_type| {
+                            crate::module::substitute_type(value_type, &substitutions)
+                        });
                     if !self.pattern_matches(
                         pattern,
                         subject,
                         scope,
                         mutability,
                         expected.as_ref(),
-                        meter_type_checks,
+                        admission,
                     )? {
                         return Ok(false);
                     }
@@ -4224,6 +4331,9 @@ impl Evaluator<'_, '_> {
                 let selected = self.select_if_arm(branch, scope)?;
                 self.expression_with_expected(selected, scope, expected)
             }
+            ExpressionKind::Match(selection) => {
+                self.match_expression(selection, span, scope, expected)
+            }
             ExpressionKind::Call(call) => self.call(call, scope, span, expected),
             ExpressionKind::Index(index) => {
                 let target = self.expression(&index.target, scope)?;
@@ -4278,7 +4388,10 @@ impl Evaluator<'_, '_> {
         }
         if !matches!(
             expression.kind(),
-            ExpressionKind::If(_) | ExpressionKind::ListComprehension(_) | ExpressionKind::Slice(_)
+            ExpressionKind::If(_)
+                | ExpressionKind::Match(_)
+                | ExpressionKind::ListComprehension(_)
+                | ExpressionKind::Slice(_)
         ) {
             return None;
         }
@@ -5436,7 +5549,7 @@ impl Evaluator<'_, '_> {
         expected: Option<&ValueType>,
     ) -> Eval<(Value, Option<ValueType>)> {
         match expression.kind() {
-            ExpressionKind::If(_) => {
+            ExpressionKind::If(_) | ExpressionKind::Match(_) => {
                 let result_type = self
                     .retained_expression_type(expression)
                     .or_else(|| expected.cloned());
@@ -6516,7 +6629,7 @@ impl Evaluator<'_, '_> {
                         &mut call_scope,
                         BindingMutability::Mutable,
                         Some(&expected),
-                        false,
+                        PatternAdmission::Ordinary,
                     )?
                 } else {
                     call_scope
@@ -7303,6 +7416,7 @@ fn find_callable_in_statement(
         | StatementKind::VariantType(_) => None,
         StatementKind::Declaration(declaration) => {
             find_callable_in_expression(&declaration.value, snapshot)
+                .or_else(|| find_callable_in_pattern_selection(&declaration.pattern, snapshot))
         }
         StatementKind::IndexedAssignment(assignment) => {
             find_callable_in_expression(&assignment.index, snapshot)
@@ -7329,6 +7443,11 @@ fn find_callable_in_statement(
                     parameters: definition.parameters.clone(),
                     result_type: definition.return_type.clone(),
                 })
+                .or_else(|| {
+                    definition.parameters.iter().find_map(|parameter| {
+                        find_callable_in_pattern_selection(&parameter.pattern, snapshot)
+                    })
+                })
                 .or_else(|| find_callable_in_block(&definition.body, snapshot))
         }
         StatementKind::Action(definition) => {
@@ -7344,6 +7463,11 @@ fn find_callable_in_statement(
                     body: CallableBody::Block(definition.body.clone()),
                     parameters: definition.parameters.clone(),
                     result_type: Some(definition.return_type.clone()),
+                })
+                .or_else(|| {
+                    definition.parameters.iter().find_map(|parameter| {
+                        find_callable_in_pattern_selection(&parameter.pattern, snapshot)
+                    })
                 })
                 .or_else(|| find_callable_in_block(&definition.body, snapshot))
         }
@@ -7368,9 +7492,12 @@ fn find_callable_in_statement(
         StatementKind::Match(statement) => find_callable_in_expression(&statement.value, snapshot)
             .or_else(|| {
                 statement.arms.iter().find_map(|arm| {
-                    arm.guard
-                        .as_ref()
-                        .and_then(|guard| find_callable_in_expression(guard, snapshot))
+                    find_callable_in_pattern_selection(&arm.pattern, snapshot)
+                        .or_else(|| {
+                            arm.guard
+                                .as_ref()
+                                .and_then(|guard| find_callable_in_expression(guard, snapshot))
+                        })
                         .or_else(|| find_callable_in_block(&arm.body, snapshot))
                 })
             }),
@@ -7468,7 +7595,21 @@ fn find_callable_in_closure(
             parameters: closure.parameters.clone(),
             result_type: closure.result_type.clone(),
         })
+        .or_else(|| {
+            closure.parameters.iter().find_map(|parameter| {
+                find_callable_in_pattern_selection(&parameter.pattern, snapshot)
+            })
+        })
         .or_else(|| find_callable_in_chain(&closure.body, snapshot))
+}
+
+fn find_callable_in_pattern_selection(
+    pattern: &Pattern,
+    snapshot: &CallableSnapshot,
+) -> Option<RestoredCallableSyntax> {
+    opaal_syntax::value_matches_in_pattern(pattern, &|| false)
+        .into_iter()
+        .find_map(|expression| find_callable_in_expression(expression, snapshot))
 }
 
 fn find_callable_in_expression(
@@ -7514,6 +7655,26 @@ fn find_callable_in_expression(
                     .or_else(|| find_callable_in_expression(&arm.value, snapshot))
             })
             .or_else(|| find_callable_in_expression(&branch.fallback, snapshot)),
+        ExpressionKind::Match(selection) => {
+            find_callable_in_expression(&selection.subject, snapshot).or_else(|| {
+                selection.arms.iter().find_map(|arm| {
+                    arm.pattern
+                        .literals()
+                        .find_map(|literal| match literal.kind() {
+                            LiteralKind::DoubleQuoted(parts) => parts
+                                .iter()
+                                .find_map(|part| find_callable_in_word_part(part, snapshot)),
+                            _ => None,
+                        })
+                        .or_else(|| {
+                            arm.guard
+                                .as_ref()
+                                .and_then(|guard| find_callable_in_expression(guard, snapshot))
+                        })
+                        .or_else(|| find_callable_in_expression(&arm.value, snapshot))
+                })
+            })
+        }
         ExpressionKind::Call(call) => {
             find_callable_in_expression(&call.callee, snapshot).or_else(|| {
                 call.arguments
@@ -7728,6 +7889,132 @@ mod tests {
     use opaal_syntax::{ParseOutcome, SourceId, parse_opaal};
 
     use super::*;
+
+    #[test]
+    fn match_checks_the_retained_domain_before_attempting_any_arm() {
+        let source = Arc::new(SourceFile::new(
+            SourceId::new(0),
+            "match-domain.opaal",
+            "let input: Bool = true\nlet selected = match input { true => { 1 }; false => { 2 } }",
+        ));
+        let ParseOutcome::Complete(script) = parse_opaal(&source) else {
+            panic!("expected a complete match expression");
+        };
+        let StatementKind::Declaration(declaration) = script.statements()[1].kind() else {
+            panic!("expected a binding with a match expression");
+        };
+        let selection = &declaration.value;
+        let types = RuntimeBindingTypes::analyze_repl_source(
+            &source,
+            &script,
+            &crate::module::ModuleAliasRegistry::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            types.match_domain(selection.span()),
+            Some(&MatchDomain::Bool)
+        );
+
+        let mut environment = Environment::new();
+        let mut host = PureEvaluationHost {
+            environment: &mut environment,
+            policy: EvaluationPolicy::PureOpaal,
+        };
+        let mut budget = ResourceBudget::steps(2);
+        let mut evaluator = Evaluator {
+            source: Arc::clone(&source),
+            binding_types: Arc::new(types),
+            current_result_type: None,
+            current_type_arguments: BTreeMap::new(),
+            budgeted_callback: false,
+            standard_effects: None,
+            cancel: CancellationToken::never(),
+            budget: &mut budget,
+            host: &mut host,
+        };
+        let mut scope = ScopeStack::new();
+        scope
+            .declare("input", BindingMutability::Immutable, &Value::Int(7))
+            .unwrap();
+        let original = scope.clone();
+        let Err(Abort::Error(error)) = evaluator.expression(selection, &mut scope) else {
+            panic!("an invalid subject should fail before the first arm charge");
+        };
+        assert!(matches!(
+            error.kind(),
+            RuntimeErrorKind::MatchSubjectTypeMismatch { .. }
+        ));
+        assert_eq!(source.slice(error.span()).unwrap(), "input");
+        assert_eq!(scope, original);
+
+        let mut budget = ResourceBudget::unlimited();
+        evaluator.budget = &mut budget;
+        evaluator.binding_types = Arc::new(RuntimeBindingTypes::default());
+        let Err(Abort::Error(error)) = evaluator.expression(selection, &mut scope) else {
+            panic!("unchecked matching should report that no arm matched");
+        };
+        assert_eq!(error.kind(), &RuntimeErrorKind::NoMatchingArm);
+        assert_eq!(source.slice(error.span()).unwrap(), "input");
+        assert_eq!(scope, original);
+    }
+
+    #[test]
+    fn callable_from_a_match_arm_restores_its_original_capture() {
+        let text = "(match [7] { [item] => { {|| -> Int item} }; _ => { {|| -> Int 0} } })";
+        let source = Arc::new(SourceFile::new(
+            SourceId::new(0),
+            "match-callable.opaal",
+            text,
+        ));
+        let ParseOutcome::Complete(script) = parse_opaal(&source) else {
+            panic!("expected a complete match expression");
+        };
+        let mut scope = ScopeStack::new();
+        let types = RuntimeBindingTypes::analyze_repl_source(
+            &source,
+            &script,
+            &crate::module::ModuleAliasRegistry::default(),
+        )
+        .unwrap();
+        let Completion::Value(callable) = evaluate_in_environment_owned_with_binding_types(
+            &script,
+            Arc::clone(&source),
+            &mut scope,
+            &mut Environment::new(),
+            &EvalLimits::default(),
+            Arc::new(types),
+        )
+        .unwrap() else {
+            panic!("expected a selected callable");
+        };
+        assert!(scope.get("item").is_none());
+        scope
+            .declare("selected", BindingMutability::Immutable, &callable)
+            .unwrap();
+        let wire = crate::capsule::encode_background_capsule(
+            "match-callable.opaal",
+            text,
+            Path::new("/fixture"),
+            &Environment::new(),
+            None,
+            &scope,
+            crate::plan::SessionOptions::default(),
+        )
+        .unwrap();
+        let decoded = crate::capsule::decode_background_capsule(&wire).unwrap();
+        assert!(matches!(
+            apply_callable(
+                decoded.scope().get("selected").unwrap(),
+                &[],
+                &source,
+                script.span(),
+                &mut Environment::new(),
+                &EvalLimits::default(),
+            )
+            .unwrap(),
+            Completion::Value(Value::Int(7))
+        ));
+    }
 
     #[test]
     fn indexed_loop_checks_the_first_out_of_range_position() {

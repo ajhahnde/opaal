@@ -1,0 +1,15 @@
+action readiness() -> Int
+{
+    effects {
+    }
+
+    return match true {
+        true => {
+            8
+        }
+        false => {
+            5
+        }
+    }
+}
+task verify = readiness

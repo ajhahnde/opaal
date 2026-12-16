@@ -149,6 +149,17 @@ start, and end in order. Exhaustive matches include `ExpressionKind::Slice`,
 with a slice can contain up to 32 structural levels, including statement
 blocks and `else if` edges. The limit also applies to Rust-built ASTs.
 
+Rust AST visitors should handle `ExpressionKind::Match` and visit its subject,
+then each arm's pattern, optional guard, and value. `Pattern::literals()`
+visits nested literal operands in evaluation order. Scope-aware visitors make
+each pattern binding visible from its original token onward in the arm.
+Exhaustive Rust matches also need `TupleDepthError::MatchExceeded`,
+`ModuleTypeError::NonExhaustiveMatchExpression` (`SIG033`),
+`ModuleTypeError::MatchArmMismatch` (`SIG034`), and
+`RuntimeErrorKind::MatchSubjectTypeMismatch` (`RUN001`). A structural path
+containing a value match can have up to 32 levels in source and Rust-built
+ASTs. The match contributes one level and its arm braces share that level.
+
 ## Export and action spans
 
 Rust callers can use `Script::inline_export_span(statement)` to obtain the

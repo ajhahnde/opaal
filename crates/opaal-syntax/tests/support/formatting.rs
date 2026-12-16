@@ -411,7 +411,7 @@ impl Visit for ListItem {
     }
 }
 
-variants!(ExpressionKind { Literal(v), Name(v), Builtin(v), Qualified(v), List(v), ListComprehension(v), Tuple(v), Record(v), NominalRecord(v), Closure(v), GroupedJob(v), If(v), Call(v), Index(v), Slice(v), Member(v), Unary(v), Binary(v) });
+variants!(ExpressionKind { Literal(v), Name(v), Builtin(v), Qualified(v), List(v), ListComprehension(v), Tuple(v), Record(v), NominalRecord(v), Closure(v), GroupedJob(v), If(v), Match(v), Call(v), Index(v), Slice(v), Member(v), Unary(v), Binary(v) });
 fields!(ListComprehension {
     open,
     projection,
@@ -425,6 +425,13 @@ fields!(ListComprehension {
 });
 fields!(IfExpression { arms, fallback });
 fields!(IfExpressionArm { condition, value });
+fields!(MatchExpression { subject, arms });
+fields!(MatchExpressionArm {
+    pattern,
+    guard,
+    value,
+    span
+});
 variants!(Pattern { Wildcard(v), Literal(v), Binding(v), List(v), Tuple(v), NominalRecord(v), Variant(v) });
 variants!(ElseBranch { Block(v), If(v) });
 variants!(ControlTransfer { Break, Continue, Return(v) });

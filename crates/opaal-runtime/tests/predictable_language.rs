@@ -907,6 +907,117 @@ fn if_expression_checks_all_known_arms_and_reports_the_original_spans() {
 }
 
 #[test]
+fn match_expressions_select_and_type_only_one_runtime_result() {
+    for (text, expected) in [
+        (
+            "(match true { false => { 2 }; true => { 5 } })",
+            Value::Int(5),
+        ),
+        (
+            "enum Choice { Selected(Int), Empty }\nlet x = Choice::Selected(2)\nlet answer = match x { Choice::Selected(1) => { 1 }; Choice::Selected(n) => { n }; Choice::Empty => { 0 } }\nanswer",
+            Value::Int(2),
+        ),
+        (
+            "let key = 'outer'\nlet label = match ['inner', 'inner'] { [key, \"{key}\"] => { key }; _ => { 'unmatched' } }\nlabel == 'inner' && key == 'outer'",
+            Value::Bool(true),
+        ),
+        (
+            "def fail() -> Int { throw 'skipped' }\nlet result = match 1 { n if n == 0 => { fail() }; n => { n + 4 } }\nresult",
+            Value::Int(5),
+        ),
+        (
+            "let getter = match [4] { [item] => { {|| (item)} }; _ => { {|| 1} } }\ngetter()",
+            Value::Int(4),
+        ),
+        (
+            "def choice(flag: Bool, value: Any) -> Int { return match flag { true => { value }; false => { 2 } } }\nmut caught = false\ntry { choice(true, 'wrong') } catch error { caught = true }\ncaught && choice(false, 'unused') == 2",
+            Value::Bool(true),
+        ),
+        (
+            "def accept(value: List[Int]) -> List[Int] { return value }\naccept(match true { true => { [] }; false => { [1] } })",
+            Value::list(Vec::new()),
+        ),
+    ] {
+        assert_eq!(checked_value("match expression", text), expected, "{text}");
+    }
+}
+
+#[test]
+fn match_constructor_lookup_preserves_the_first_schema_entry() {
+    let text = r#"enum Choice { Selected(Int), Selected(String) }
+let subject = Choice::Selected(2)
+match subject { Choice::Selected(n) => { if n != 2 { throw 'wrong payload' } } }
+(match subject { Choice::Selected(n) => { n } })"#;
+    assert_eq!(
+        checked_value("matching the first constructor schema", text),
+        Value::Int(2)
+    );
+}
+
+#[test]
+fn match_expressions_require_coverage_and_report_original_witnesses() {
+    for (text, code, label) in [
+        (
+            "let x = match true { true if true => { 1 }; false => { 2 } }",
+            "SIG033",
+            "true",
+        ),
+        (
+            "mut x = true\nlet y = match x { true => { 1 }; false => { 2 } }",
+            "SIG033",
+            "x",
+        ),
+        (
+            "enum Choice { Selected(Int), Empty }\nlet x = Choice::Selected(2)\nlet y = match x { Choice::Selected(1) => { 1 }; Choice::Empty => { 2 } }",
+            "SIG033",
+            "x",
+        ),
+        (
+            "let x = match true { false => { 0 }; true => { 1 }; _ => { 2 } }",
+            "SIG018",
+            "_ => { 2 }",
+        ),
+        (
+            "let x = match true { _ if 1 => { 1 }; _ => { 2 } }",
+            "SIG012",
+            "1",
+        ),
+        (
+            "let x: Int = match true { false => { 1 }; true => { 'two' } }",
+            "SIG034",
+            "'two'",
+        ),
+        (
+            "let x = match true { false => { 'two' }; true => { 1 } }",
+            "SIG034",
+            "1",
+        ),
+        (
+            "let x = match true { 1 => { true }; _ => { false } }",
+            "SIG017",
+            "1",
+        ),
+    ] {
+        let source = OneModule {
+            source: text.as_bytes().to_vec(),
+        };
+        let report = ModuleProgramLoader::new(&source, &source).analyze_with_commands(
+            Path::new("/predictable/invalid-match.opaal"),
+            &standard_registry(),
+        );
+        assert!(report.program().is_none(), "{text}");
+        let diagnostic = report
+            .issues()
+            .iter()
+            .flat_map(|issue| issue.error().diagnostics())
+            .find(|diagnostic| diagnostic.code() == code)
+            .unwrap_or_else(|| panic!("{text}: {:?}", report.issues()));
+        let span = diagnostic.labels()[0].span();
+        assert_eq!(&text[span.start()..span.end()], label, "{text}");
+    }
+}
+
+#[test]
 fn invalid_name_assignment_and_call_forms_fail_static_analysis() {
     for (case, text, expected_code) in [
         ("unknown bare name", "missing\n", "CMD007"),

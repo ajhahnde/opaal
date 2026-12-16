@@ -42,6 +42,7 @@ enum OpenDelimiter {
 struct FormatLayout {
     comma_after: BTreeSet<usize>,
     omitted_commas: BTreeSet<usize>,
+    omitted_separators: BTreeSet<usize>,
     newline_before: BTreeSet<usize>,
     newline_after: BTreeSet<usize>,
     space_before: BTreeSet<usize>,
@@ -140,7 +141,13 @@ impl FormatLayout {
                 layout.join_plain_newline(tokens_in(tokens, arm.close.end(), next_else.start()));
             }
         }
-        for &start in &layout.if_starts {
+        layout.match_expressions(tokens, spans);
+        for start in layout
+            .if_starts
+            .iter()
+            .copied()
+            .chain(spans.match_lists.iter().map(|(start, _, _)| start.start()))
+        {
             let index = tokens.partition_point(|token| token.span().start() < start);
             if let Some(assign) = tokens[..index]
                 .iter()
@@ -158,6 +165,45 @@ impl FormatLayout {
         }
         layout.statements(script.statements(), tokens);
         layout
+    }
+
+    fn match_expressions(&mut self, tokens: &[Token], spans: &FormatSpans) {
+        let mut arms: Vec<_> = spans.match_arms.iter().collect();
+        arms.sort_unstable_by_key(|arm| (arm.list_open.start(), arm.header.start()));
+        for &(_, open, close) in &spans.match_lists {
+            self.space_before.insert(open.start());
+            self.newline_after.insert(open.end());
+            self.newline_before.insert(close.start());
+            let first = arms.partition_point(|arm| arm.list_open.start() < open.start());
+            let last = arms.partition_point(|arm| arm.list_open.start() <= open.start());
+            let mut end = open.end();
+            for arm in &arms[first..last] {
+                self.normalize_match_gap(tokens_in(tokens, end, arm.header.start()));
+                self.newline_before.insert(arm.header.start());
+                self.space_before
+                    .extend([arm.arrow.start(), arm.open.start()]);
+                self.join_plain_newline(tokens_in(tokens, arm.arrow.end(), arm.open.start()));
+                self.newline_after.insert(arm.open.end());
+                self.newline_before.insert(arm.close.start());
+                end = arm.close.end();
+            }
+            self.normalize_match_gap(tokens_in(tokens, end, close.start()));
+        }
+    }
+
+    fn normalize_match_gap(&mut self, gap: &[Token]) {
+        if gap.iter().any(|token| {
+            !matches!(
+                token.kind(),
+                TokenKind::Whitespace
+                    | TokenKind::Newline
+                    | TokenKind::Operator(Operator::Semicolon)
+            )
+        }) {
+            return;
+        }
+        self.omitted_separators
+            .extend(gap.iter().map(|token| token.span().start()));
     }
 
     fn join_plain_newline(&mut self, gap: &[Token]) {
@@ -525,6 +571,9 @@ fn format_tokens(source: &SourceFile, tokens: &[Token], layout: &FormatLayout) -
     let mut pending_break = false;
 
     for (index, token) in tokens.iter().enumerate() {
+        if layout.omitted_separators.contains(&token.span().start()) {
+            continue;
+        }
         match token.kind() {
             TokenKind::Whitespace => {
                 if !at_line_start

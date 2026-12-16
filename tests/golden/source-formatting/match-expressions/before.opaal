@@ -1,0 +1,24 @@
+enum Outcome {
+    Ready(Int),
+    Missing,
+}
+
+def label(outcome: Outcome) -> String
+{
+    match outcome {
+        Outcome::Ready(count) if count > 0 => { return "ready" }
+        Outcome::Ready(_) => { return "empty" }
+        Outcome::Missing => { return "missing" }
+    }
+}
+
+def report(outcome: Outcome) -> String
+{
+    let result = {label: label(outcome)}
+    return result.label
+}
+
+export def test_report() -> Bool
+{
+    report(Outcome::Missing) == "missing"
+}

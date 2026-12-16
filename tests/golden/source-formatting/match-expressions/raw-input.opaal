@@ -1,0 +1,17 @@
+(match true {
+    true => {
+        "ready"
+    }
+    false => {
+        "missing"
+    }
+})
+let label = match false {
+    true => {
+        "ready"
+    }
+    false => {
+        "missing"
+    }
+}
+(label)

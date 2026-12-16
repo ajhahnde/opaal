@@ -12,12 +12,14 @@ pub enum TupleDepthError {
     Exceeded(Span),
     ComprehensionExceeded(Span),
     SliceExceeded(Span),
+    MatchExceeded(Span),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum BoundedExpression {
     Comprehension,
     Slice,
+    Match,
 }
 
 /// Checks tuple, comprehension and slice depth, including trees provided by Rust callers.
@@ -27,7 +29,27 @@ pub fn check_tuple_depth(
 ) -> Result<(), TupleDepthError> {
     let mut walk = Walk::default();
     walk.extend(script.statements().iter().map(Node::Statement));
-    walk.run(is_cancelled)
+    walk.run(is_cancelled, |_| true)
+}
+
+/// Finds outermost value matches within a pattern's executable operands.
+/// A visitor can enter each returned match using its ordinary expression rules.
+pub fn value_matches_in_pattern<'a>(
+    pattern: &'a Pattern,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Vec<&'a Expression> {
+    let mut walk = Walk::default();
+    walk.push(Node::Pattern(pattern));
+    let mut matches = Vec::new();
+    let _ = walk.run(is_cancelled, |expression| {
+        if matches!(expression.kind(), ExpressionKind::Match(_)) {
+            matches.push(expression);
+            false
+        } else {
+            true
+        }
+    });
+    matches
 }
 
 #[derive(Clone, Copy)]
@@ -101,13 +123,20 @@ impl<'a> Walk<'a> {
                 Some(BoundedExpression::Slice) => {
                     return Err(TupleDepthError::SliceExceeded(first));
                 }
+                Some(BoundedExpression::Match) => {
+                    return Err(TupleDepthError::MatchExceeded(first));
+                }
                 None => {}
             }
         }
         Ok(())
     }
 
-    fn run(&mut self, is_cancelled: &dyn Fn() -> bool) -> Result<(), TupleDepthError> {
+    fn run(
+        &mut self,
+        is_cancelled: &dyn Fn() -> bool,
+        mut descend_into_expression: impl FnMut(&'a Expression) -> bool,
+    ) -> Result<(), TupleDepthError> {
         let mut visited = 0_usize;
         let mut seen_tuple = false;
         while let Some((node, path)) = self.pending.pop() {
@@ -119,6 +148,7 @@ impl<'a> Walk<'a> {
                         ExpressionKind::Tuple(_)
                             | ExpressionKind::ListComprehension(_)
                             | ExpressionKind::Slice(_)
+                            | ExpressionKind::Match(_)
                     )
                 }
                 Node::Pattern(pattern) => matches!(pattern, Pattern::Tuple(_)),
@@ -144,7 +174,11 @@ impl<'a> Walk<'a> {
                         self.if_statement(branch.kind());
                     }
                 },
-                Node::Expression(expression) => self.expression(expression)?,
+                Node::Expression(expression) => {
+                    if descend_into_expression(expression) {
+                        self.expression(expression)?;
+                    }
+                }
                 Node::Pattern(pattern) => self.pattern(pattern)?,
                 Node::Type(reference) => self.type_reference(reference)?,
                 Node::Chain(chain) => self.chain(chain),
@@ -296,6 +330,7 @@ impl<'a> Walk<'a> {
             let bounded = match kind {
                 ExpressionKind::ListComprehension(_) => Some(BoundedExpression::Comprehension),
                 ExpressionKind::Slice(_) => Some(BoundedExpression::Slice),
+                ExpressionKind::Match(_) => Some(BoundedExpression::Match),
                 _ => None,
             };
             self.path.bounded = self.path.bounded.or(bounded);
@@ -352,6 +387,16 @@ impl<'a> Walk<'a> {
                     self.push(Node::Expression(&arm.value));
                     self.push(Node::Chain(&arm.condition));
                 }
+            }
+            ExpressionKind::Match(selection) => {
+                for arm in selection.arms.iter().rev() {
+                    self.push(Node::Expression(&arm.value));
+                    if let Some(guard) = &arm.guard {
+                        self.push(Node::Expression(guard));
+                    }
+                    self.push(Node::Pattern(&arm.pattern));
+                }
+                self.push(Node::Expression(&selection.subject));
             }
             ExpressionKind::Call(call) => {
                 self.extend(call.arguments.iter().map(Node::Expression));
