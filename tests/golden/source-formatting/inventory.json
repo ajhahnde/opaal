@@ -1631,6 +1631,83 @@
       "assertion": "ci/qualify_source_formatting.py"
     },
     {
+      "path": "tests/golden/source-formatting/match-expressions/after-driver.opaal",
+      "role": "positive",
+      "reason": "Direct report checks for all three labels using value match.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "b33c6f95dc67bbe24494dfb49cfacb0c8f8cdc257a9b6ac7e073f66b181d1cef"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/after.opaal",
+      "role": "positive",
+      "reason": "Equivalent value-producing report with complete variant coverage.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "8d45de40398d638a0d60ed14ee888edfca087fe3cefc1536ee3ac64f1a4b4454"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/before-driver.opaal",
+      "role": "positive",
+      "reason": "Direct report checks for all three labels using the statement helper.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "bf36e6d23393e51321acf9660ae6052b64d346c917438854cb85089a8df96c9a"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/before.opaal",
+      "role": "positive",
+      "reason": "Statement helper for the same typed report.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "7194bc0adedfb09def2eec1391b04ea2ca7359314601c6f8574d22acde0ebc82"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/incomplete-coverage.opaal",
+      "role": "semantic-negative",
+      "reason": "A refutable payload does not prove complete coverage.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "f7eb8ce63d83f014ea691e2b80cd75e1f657bd7d2c0747f4de0f5e5fe335aa6d"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/pattern-effect.opaal",
+      "role": "refused",
+      "reason": "Pure named test refuses a skipped environment-reading pattern operand.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "6512808b0fbe71628130f859e7316585345ee99f0d9dde4abe3a7e0f250d88e3"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/pattern-operands.opaal",
+      "role": "positive",
+      "reason": "Nested pattern interpolation reads the earlier binding.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "89a85ab7f306060b090dafc8f788dbce98401b0f02b2732eb1a90b62096ca050"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/project-tasks.opaal",
+      "role": "positive",
+      "reason": "Pure action with value match used in the accepted-plan replay.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "2052c648ae90a90166cceadc89e3d212c1b512e5e3482b519cde5e297f5e44bd"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/raw-input.opaal",
+      "role": "positive",
+      "reason": "Grouped and bound match expressions submitted as terminal input.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "29ea3dfcea6830050cccd69c27d55989aa723aa3ce03305ca28532cc3f64991b"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/wrong-label-driver.opaal",
+      "role": "runtime-negative",
+      "reason": "Direct report driver rejects the wrong label.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "5d80b0d3d4c26bed6e7f3150e2ee68c308db310bd5b6208f7fa2b7685050b41c"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/wrong-label.opaal",
+      "role": "positive",
+      "reason": "Canonical report with a failing pure named test.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "dd97a69bd0a5e5266bfade79833efad87a0401ff34342b949fe1812e1008cb5f"
+    },
+    {
       "path": "tests/golden/source-formatting/missing-comma.opaal",
       "role": "syntax-invalid",
       "reason": "Exact formatter migration, comment layout or syntax refusal golden.",
@@ -3136,8 +3213,8 @@
     },
     {
       "path": "ci/package_source_formatting.py",
-      "sha256": "06d4f2bfc96c7d894632817702b900fa72d2ba90ae14695494c8981c17522e4a",
-      "source_markers": 201,
+      "sha256": "31a804c0874b05a6ca94f756faa6301c5d2d23d89057a2f4e17527f3eab35c62",
+      "source_markers": 213,
       "constructors_or_assertions": [
         "main",
         "module constants/imports"
@@ -3412,8 +3489,8 @@
     },
     {
       "path": "ci/qualify_source_formatting.py",
-      "sha256": "9cd545315fe6cc707c1afdbdfa15b569bfc5c61a7d2aa9428764ed52003b2aa5",
-      "source_markers": 550,
+      "sha256": "deebf46f15806ae0d97441fe949991fcd368dd83fd4cba5de67e85145977ca89",
+      "source_markers": 571,
       "constructors_or_assertions": [
         "action_declarations",
         "action_position",
@@ -3445,6 +3522,9 @@
         "list_string_slicing",
         "location",
         "main",
+        "match_expressions",
+        "match_project_effect",
+        "match_queries",
         "module constants/imports",
         "normalized_artifact",
         "opened",
@@ -4616,7 +4696,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/terminal_editor_pty.rs",
-      "sha256": "92adeb721b1e503b58fa71c9b20bb53be204e95d2398cbc013a718c8e17dc2c9",
+      "sha256": "c311dab66484e60e4db788600d3721ca50c5e2753a335d7de5a31f6f563a2224",
       "source_markers": 6,
       "constructors_or_assertions": [
         "named_declaration_continues_through_separate_body_and_can_be_cancelled",
@@ -4628,13 +4708,15 @@
     },
     {
       "path": "crates/opaal-cli/tests/test_frontend.rs",
-      "sha256": "aaca7fb6d72312c01cc74a48ff7bb2de33d8d424fb2fa0bde14d43ec7e8571e2",
-      "source_markers": 22,
+      "sha256": "537c28346decfee4a8066c4f39266a78e74d9f161faf97e619cc16f95f6f13dc",
+      "source_markers": 27,
       "constructors_or_assertions": [
         "cooperative_cancellation_never_passes_or_leaks_partial_source",
         "empty_unknown_and_nonselected_invalid_inventory_refuse",
         "exact_case_suite_and_view_ceilings_refuse_first_excess",
         "listing_does_not_initialize_and_running_does",
+        "match_in_nested_patterns_is_seen_by_pure_admission_even_when_skipped",
+        "match_reports_emit_complete_named_results",
         "module_and_imported_alias_cases_use_canonical_identity_and_fresh_scopes",
         "native_test_command_refuses_an_unwritable_result_sink",
         "prefix_inventory_preserves_full_signatures_and_selected_purity_boundaries",
@@ -5189,16 +5271,18 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval.rs",
-      "sha256": "f8b86969ab8be153ec7bb9036e93d0f8a3217930017c952cf90ce9bf42deb33c",
-      "source_markers": 17,
+      "sha256": "9ae9a266346cfa846f1168f3ec334c0b9d0f84cdf8e2da86efcb5769b0eb1198",
+      "source_markers": 22,
       "constructors_or_assertions": [
         "ambient_process_policy_propagates_into_lazy_transform_closures",
         "ambient_process_policy_refuses_nested_host_routes_before_their_boundaries",
         "ambient_process_policy_structurally_refuses_commands_in_lazy_transform_closures",
+        "callable_from_a_match_arm_restores_its_original_capture",
         "decode_json_controlled",
         "evaluate_ambient_routes",
         "evaluate_glob",
         "glob_entry_limit_fails_before_a_partial_batch_can_escape",
+        "match_checks_the_retained_domain_before_attempting_any_arm",
         "read_directory",
         "stopped_job_control_bypasses_language_catch"
       ],
@@ -5357,7 +5441,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/module.rs",
-      "sha256": "b54116430c6f11b07d273c72dac3e98307247f711eb76dd72135e1d2d510eb61",
+      "sha256": "50f4da896847749eeb9649b143506fa3b8fd09904852541ab63197c02984e5f5",
       "source_markers": 22,
       "constructors_or_assertions": [
         "analyze_interactive_with_control",
@@ -5783,7 +5867,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/expansion.rs",
-      "sha256": "8d3330d4a1fc018706fc4f928e2a2a6dd88fdeb2fe6744dee10b622f07153c14",
+      "sha256": "27c51d9cdb3ec92af22073912ebcb898de7b094ec8150111ca9d894978c729d6",
       "source_markers": 2,
       "constructors_or_assertions": [
         "source"
@@ -6010,8 +6094,8 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_resources.rs",
-      "sha256": "8c09ea3b0f6be5bc426db4a48f92c6da3d4af79649c7850d79af36df60180f40",
-      "source_markers": 80,
+      "sha256": "1e469b937fd0dd88d90f0b5ac9065b56662cf508e16cc62c63c97b51eb21340d",
+      "source_markers": 83,
       "constructors_or_assertions": [
         "a_failed_dynamic_tuple_binding_never_runs_its_body_or_leaks_names",
         "analysis_source",
@@ -6040,7 +6124,8 @@
         "rust_ingress_rejects_before_taking_ownership_on_a_small_stack",
         "slice_depth_is_checked_before_evaluating_a_rust_ast",
         "source_limit_requests_only_the_ceiling_plus_one_byte",
-        "tuple_slot_depth_refuses_before_the_next_slot_runs"
+        "tuple_slot_depth_refuses_before_the_next_slot_runs",
+        "value_match_depth_is_checked_at_raw_and_rust_ast_entry_points"
       ],
       "role": "mixed-test-buffers",
       "reason": "Retain complete, legacy, invalid and incomplete source buffers and their source-position assertions; canonical output is asserted only by formatting owners.",
@@ -6107,8 +6192,8 @@
     },
     {
       "path": "crates/opaal-runtime/tests/predictable_language.rs",
-      "sha256": "caecf2cc6bf1ab08310867718a3c24c768c94135ba2381e3c92c6bc8359b4ce6",
-      "source_markers": 45,
+      "sha256": "bc9a1e4ba510226fcaca6e0154df285c75b14cf3d6c107fa8d68353cce1f2170",
+      "source_markers": 49,
       "constructors_or_assertions": [
         "bound",
         "check_preserves_legacy_deep_list_arms_after_command_for_words",
@@ -6127,6 +6212,8 @@
         "invalid_name_assignment_and_call_forms_fail_static_analysis",
         "legacy_dynamic_calls_and_grouped_values_keep_runtime_checks",
         "loop_checking_rejects_known_shapes_and_duplicate_or_mutable_bindings",
+        "match_expressions_require_coverage_and_report_original_witnesses",
+        "match_expressions_select_and_type_only_one_runtime_result",
         "predicate",
         "project",
         "rows",
@@ -6615,7 +6702,7 @@
     },
     {
       "path": "crates/opaal-syntax/src/completion.rs",
-      "sha256": "35bce629d21367291e17d82a5d2d113340d16a9e2b5a298ec24ac19cbdd5537c",
+      "sha256": "ec56d7fdaf01229a8d80a627da7142501497f6f28f8dcdc78c5b76fe36696980",
       "source_markers": 2,
       "constructors_or_assertions": [
         "completion_target",
@@ -6627,7 +6714,7 @@
     },
     {
       "path": "crates/opaal-syntax/src/parser.rs",
-      "sha256": "badf44d3c0e75bf2058668aea45ab7fc349ab15d216394e4017b534f6256df64",
+      "sha256": "06884d95d3cae86cb9b3eddc28f4f7e56af17cc65e19592a92938c42201ccb83",
       "source_markers": 3,
       "constructors_or_assertions": [
         "cancellation_is_polled_during_shorthand_field_parsing_after_lexing",
@@ -6803,6 +6890,18 @@
       "assertion": "crates/opaal-syntax/tests/lossless_lexer.rs"
     },
     {
+      "path": "crates/opaal-syntax/tests/match_expressions.rs",
+      "sha256": "2909532307b8e8576544933f4ae44886fd03e38b4c266259e7b6dde0a4b062fa",
+      "source_markers": 4,
+      "constructors_or_assertions": [
+        "accepts_value_positions_and_preserves_leading_statements_and_words",
+        "source"
+      ],
+      "role": "mixed-test-buffers",
+      "reason": "Value match syntax, formatting, recovery and depth assertions.",
+      "assertion": "crates/opaal-syntax/tests/match_expressions.rs"
+    },
+    {
       "path": "crates/opaal-syntax/tests/opaal_language_manifest.rs",
       "sha256": "aa2e16f63da0fc5c0ff30e31932805619c96beb90305e706cc930a289ab15e35",
       "source_markers": 4,
@@ -6913,7 +7012,7 @@
     },
     {
       "path": "crates/opaal-syntax/tests/property_invariants.rs",
-      "sha256": "8fe3ac6dfedb7c914e41f96e48d584b19e3a99a861ece13b1ce5b75c1f4c720e",
+      "sha256": "1e5340c8b28580d1c42ff6b474cfed92bd1366403119251bf41490fc4ba82fb8",
       "source_markers": 1,
       "constructors_or_assertions": [
         "bounded_utf8_sources_preserve_syntax_invariants"
@@ -6976,7 +7075,7 @@
     },
     {
       "path": "crates/opaal-syntax/tests/support/formatting.rs",
-      "sha256": "b2db6283e40f37e3dc2809bc94cb1c290e05c34278596df0f2790478d70264df",
+      "sha256": "f3849e58d568120496f93847be6e1c7f0fcd8cbc0b4bb8c06256605f14744a56",
       "source_markers": 1,
       "constructors_or_assertions": [
         "assert_roundtrip"
@@ -7633,6 +7732,13 @@
       "sha256": "e098be4ca1cd1b01cc9edb3fe09d07cd2cb69bb7238d2b8033f033645a21e7c9"
     },
     {
+      "path": "fuzz/seeds/expander/match-expression",
+      "targets": [
+        "expander"
+      ],
+      "sha256": "f7ebb2328891f0cd68ad3bb26ad7adbd7e3b621b3e6443b52c360f8ca9d215d6"
+    },
+    {
       "path": "fuzz/seeds/expander/record-shorthand",
       "targets": [
         "expander"
@@ -8016,6 +8122,13 @@
         "resources"
       ],
       "sha256": "a134166e78caf73436bff6d535bee9ded5db6b79afb18aa8924f935a6b8e6294"
+    },
+    {
+      "path": "fuzz/seeds/resources/match-expression",
+      "targets": [
+        "resources"
+      ],
+      "sha256": "4a7b878abed193e2ee7b7af58900049193b5d69b646fad88c2c0a712b9250d61"
     },
     {
       "path": "fuzz/seeds/resources/record-shorthand",
@@ -9962,6 +10075,83 @@
         "parser"
       ],
       "sha256": "0664846839157e27e228e7a2dacd39642c7a3ea653e029c469fda63aee1b46f7"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/after-driver.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "b33c6f95dc67bbe24494dfb49cfacb0c8f8cdc257a9b6ac7e073f66b181d1cef"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/after.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "8d45de40398d638a0d60ed14ee888edfca087fe3cefc1536ee3ac64f1a4b4454"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/before-driver.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "bf36e6d23393e51321acf9660ae6052b64d346c917438854cb85089a8df96c9a"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/before.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "7194bc0adedfb09def2eec1391b04ea2ca7359314601c6f8574d22acde0ebc82"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/incomplete-coverage.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "f7eb8ce63d83f014ea691e2b80cd75e1f657bd7d2c0747f4de0f5e5fe335aa6d"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/pattern-effect.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "6512808b0fbe71628130f859e7316585345ee99f0d9dde4abe3a7e0f250d88e3"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/pattern-operands.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "89a85ab7f306060b090dafc8f788dbce98401b0f02b2732eb1a90b62096ca050"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/project-tasks.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "2052c648ae90a90166cceadc89e3d212c1b512e5e3482b519cde5e297f5e44bd"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/raw-input.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "29ea3dfcea6830050cccd69c27d55989aa723aa3ce03305ca28532cc3f64991b"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/wrong-label-driver.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "5d80b0d3d4c26bed6e7f3150e2ee68c308db310bd5b6208f7fa2b7685050b41c"
+    },
+    {
+      "path": "tests/golden/source-formatting/match-expressions/wrong-label.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "dd97a69bd0a5e5266bfade79833efad87a0401ff34342b949fe1812e1008cb5f"
     },
     {
       "path": "tests/golden/source-formatting/missing-comma.opaal",

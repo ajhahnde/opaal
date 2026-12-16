@@ -621,6 +621,17 @@ impl<'source> SpanChecker<'source> {
                 }
                 self.expression(&branch.fallback);
             }
+            ExpressionKind::Match(selection) => {
+                self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    self.span(arm.span);
+                    self.pattern(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
+                    self.expression(&arm.value);
+                }
+            }
             ExpressionKind::Call(call) => {
                 self.expression(&call.callee);
                 for argument in &call.type_arguments {

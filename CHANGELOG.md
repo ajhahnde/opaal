@@ -4,6 +4,12 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Use `match` in a binding, return, or other expression to produce a value.
+  The checker verifies coverage and checks each arm's result type. Only the
+  first matching arm whose guard passes supplies a value.
+
 ### Changed
 
 - Expression builtins require an `@` prefix. Use `@status`, `@args`,

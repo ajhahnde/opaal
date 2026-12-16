@@ -192,6 +192,66 @@ fn pure_tests_admit_value_initializers_and_check_every_conditional_arm() {
 }
 
 #[test]
+fn match_reports_emit_complete_named_results() {
+    for (source, failed) in [
+        (
+            include_str!("../../../tests/golden/source-formatting/match-expressions/before.opaal"),
+            false,
+        ),
+        (
+            include_str!("../../../tests/golden/source-formatting/match-expressions/after.opaal"),
+            false,
+        ),
+        (
+            include_str!(
+                "../../../tests/golden/source-formatting/match-expressions/wrong-label.opaal"
+            ),
+            true,
+        ),
+    ] {
+        let (exit, view) = run(source, false, Some("test_report"), TestLimits::default());
+        assert_eq!(exit, u8::from(failed), "{view}");
+        assert_eq!(view["schema"], "opaal.test-results.v1");
+        assert_eq!(view["completeness"], "complete");
+        assert_eq!(
+            view["counts"],
+            serde_json::json!({
+                "discovered": 1, "selected": 1, "passed": usize::from(!failed),
+                "failed": usize::from(failed), "error": 0, "unrun": 0
+            })
+        );
+    }
+}
+
+#[test]
+fn match_in_nested_patterns_is_seen_by_pure_admission_even_when_skipped() {
+    let value_pattern = include_str!(
+        "../../../tests/golden/source-formatting/match-expressions/pattern-effect.opaal"
+    );
+    let nested_in_statement = r#"
+export def test_pattern_effect() -> Bool
+{
+    match ["inner", "inner"] {
+        ["other", "{match true { _ => { @env('CANARY') } }}"] => { return false }
+        _ => { return true }
+    }
+}
+"#;
+    for source in [value_pattern, nested_in_statement] {
+        let name = Some("test_pattern_effect");
+        assert_eq!(run(source, true, name, TestLimits::default()).0, 0);
+        let (exit, view) = run(source, false, name, TestLimits::default());
+        assert_eq!(exit, 2, "{view}");
+        assert_eq!(view["failure"], "TEST_EFFECT", "{view}");
+        assert_eq!(view["counts"]["unrun"], 1);
+        assert!(!view.to_string().contains("CANARY"));
+    }
+    let legacy =
+        nested_in_statement.replace("match true { _ => { @env('CANARY') } }", "@env('CANARY')");
+    assert_eq!(run(&legacy, false, None, TestLimits::default()).0, 0);
+}
+
+#[test]
 fn opaque_calls_refuse_even_when_dynamically_pure() {
     let source = "export { test_one }\ndef invoke(f: Any) -> Bool { return f() }\ndef helper() -> Bool { return true }\ndef test_one() -> Bool { return invoke(helper) }\n";
     let (exit, view) = run(source, false, None, TestLimits::default());

@@ -1095,7 +1095,10 @@ impl<'a> CallFinder<'a> {
             | StatementKind::ModuleExport(_)
             | StatementKind::NominalType(_)
             | StatementKind::VariantType(_) => {}
-            StatementKind::Declaration(declaration) => self.expression(&declaration.value),
+            StatementKind::Declaration(declaration) => {
+                self.expression(&declaration.value);
+                self.pattern_selections(&declaration.pattern);
+            }
             StatementKind::IndexedAssignment(assignment) => {
                 self.expression(&assignment.index);
                 self.expression(&assignment.value);
@@ -1106,8 +1109,18 @@ impl<'a> CallFinder<'a> {
                     self.expression(value);
                 }
             }
-            StatementKind::Function(function) => self.block(&function.body),
-            StatementKind::Action(action) => self.block(&action.body),
+            StatementKind::Function(function) => {
+                for parameter in &function.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.block(&function.body);
+            }
+            StatementKind::Action(action) => {
+                for parameter in &action.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.block(&action.body);
+            }
             StatementKind::Task(_) => {}
             StatementKind::If(statement) => {
                 self.chain(&statement.condition);
@@ -1160,11 +1173,19 @@ impl<'a> CallFinder<'a> {
     fn match_arm(&mut self, arm: &'a MatchArm) {
         if let Pattern::Literal(literal) = &arm.pattern {
             self.literal(literal);
+        } else {
+            self.pattern_selections(&arm.pattern);
         }
         if let Some(guard) = &arm.guard {
             self.expression(guard);
         }
         self.statements(&arm.body.statements);
+    }
+
+    fn pattern_selections(&mut self, pattern: &'a Pattern) {
+        for expression in opaal_syntax::value_matches_in_pattern(pattern, &|| false) {
+            self.expression(expression);
+        }
     }
 
     fn block(&mut self, block: &'a Block) {
@@ -1257,7 +1278,12 @@ impl<'a> CallFinder<'a> {
                     self.expression(&field.value);
                 }
             }
-            ExpressionKind::Closure(closure) => self.chain(&closure.body),
+            ExpressionKind::Closure(closure) => {
+                for parameter in &closure.parameters {
+                    self.pattern_selections(&parameter.pattern);
+                }
+                self.chain(&closure.body);
+            }
             ExpressionKind::GroupedJob(chain) => self.chain(chain),
             ExpressionKind::If(branch) => {
                 for arm in &branch.arms {
@@ -1265,6 +1291,20 @@ impl<'a> CallFinder<'a> {
                     self.expression(&arm.value);
                 }
                 self.expression(&branch.fallback);
+            }
+            ExpressionKind::Match(selection) => {
+                self.expression(&selection.subject);
+                for arm in &selection.arms {
+                    if contains(arm.span, self.offset) {
+                        for literal in arm.pattern.literals() {
+                            self.literal(literal);
+                        }
+                        if let Some(guard) = &arm.guard {
+                            self.expression(guard);
+                        }
+                        self.expression(&arm.value);
+                    }
+                }
             }
             ExpressionKind::Call(call) => {
                 self.expression(&call.callee);

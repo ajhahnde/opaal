@@ -1,0 +1,11 @@
+let label = match ["inner", "inner"] {
+    ["outer", "{match true { _ => { 'unused' } }}"] => {
+        "unreachable"
+    }
+    [key, "{key}"] if key == "inner" => {
+        key
+    }
+    _ => {
+        "unmatched"
+    }
+}

@@ -37,6 +37,12 @@
 (nominal_record_expression type: (qualified_name member: (identifier) @type))
 (record_pattern type: (identifier) @type)
 (variant_pattern variant: (identifier) @constructor)
+((match_expression_arm pattern: (identifier) @variable)
+ (#not-eq? @variable "_"))
+(match_expression_arm pattern: (qualified_name member: (identifier) @constructor .))
+(match_expression_arm pattern: (variant_pattern
+  variant: (qualified_name member: (identifier) @constructor .)))
+(invalid_match_arm_list) @error
 
 (function_definition name: (identifier) @function)
 (action_definition name: (identifier) @function)

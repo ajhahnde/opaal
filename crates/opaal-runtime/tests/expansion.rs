@@ -107,6 +107,18 @@ fn double_quotes_decode_escapes_and_join_adjacent_parts() {
 }
 
 #[test]
+fn match_expansion_evaluates_only_the_selected_operand() {
+    assert_eq!(
+        value_of("show \"{match true { true => { 'selected' }; false => { missing } }}\""),
+        os("selected"),
+    );
+    assert!(matches!(
+        expand("show \"{match false { true => { 'selected' }; false => { (^external) } }}\""),
+        Err(RuntimeErrorKind::ExecutionUnsupported)
+    ));
+}
+
+#[test]
 fn scalar_interpolation_encodes_each_family_canonically() {
     let mut scope = ScopeStack::new();
     scope

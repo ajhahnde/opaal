@@ -23,14 +23,14 @@ if __package__:
     from .package_data_processing import SOURCE, digest
     from .package_release import PLATFORMS, ROOT, VERSION
     from .package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from .package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
+    from .package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, SLICE_FIXTURES
     from .qualify_data_processing import require, success, unpack
 else:
     from check_source_formatting import public_paths, seed_census
     from package_data_processing import SOURCE, digest
     from package_release import PLATFORMS, ROOT, VERSION
     from package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
+    from package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, SLICE_FIXTURES
     from qualify_data_processing import require, success, unpack
 
 PAIRS = (("legacy.opaal", "canonical.opaal"), ("legacy-effects.opaal", "effects.opaal"),
@@ -63,13 +63,17 @@ def normalized_artifact(value: dict) -> dict:
 
 def project_workflow(run, work: Path, fixtures: Path, target: str, *, member_imports: bool = False,
                      compound_assignments: bool = False, list_spreads: bool = False, record_shorthands: bool = False, grouped_exports: bool = False, indexed_replacements: bool = False,
-                     value_conditionals: bool = False) -> dict:
+                     value_conditionals: bool = False, value_matches: bool = False,
+                     release_floor: bool = False) -> dict:
     shutil.copytree(fixtures / "project", work)
     lock = "tools-macos.toml" if target == "macos-arm64" else "tools-linux-arm64.toml" if target == "linux-arm64" else "tools-linux.toml"
     shutil.copyfile(work / lock, work / "tools.toml")
     base = ("--project", "opaal.toml", "--task", "verify", "--environment", "ci")
     original = {path.name: path.read_bytes() for path in work.glob("*.toml")}
-    expected_value = b"8" if indexed_replacements or value_conditionals else b"5"
+    expected_value = b"8" if indexed_replacements or value_conditionals or value_matches else b"5"
+    if release_floor:
+        shutil.copyfile(fixtures / "match-expressions/floor.opaal.toml", work / "opaal.toml")
+        original["opaal.toml"] = (work / "opaal.toml").read_bytes()
 
     def verify_contract(value: dict, name: str, effects: bytes = b"") -> None:
         path = work / "tasks.opaal"
@@ -131,9 +135,10 @@ def project_workflow(run, work: Path, fixtures: Path, target: str, *, member_imp
 
     source = work / "tasks.opaal"
     canonical = source.read_bytes()
-    if value_conditionals:
-        canonical = (fixtures / "if-expressions/project-tasks.opaal").read_bytes()
-        source.write_bytes(canonical.replace(b"if true {", b"if true{", 1))
+    if value_conditionals or value_matches:
+        folder, header = ("match-expressions", b"match true") if value_matches else ("if-expressions", b"if true")
+        canonical = (fixtures / folder / "project-tasks.opaal").read_bytes()
+        source.write_bytes(canonical.replace(header + b" {", header + b"{", 1))
     elif grouped_exports:
         canonical = (fixtures / "grouped-export-prefixes/project-tasks.opaal").read_bytes()
         source.write_bytes(canonical.replace(b"read*", b"read *", 1))
@@ -228,9 +233,9 @@ def project_workflow(run, work: Path, fixtures: Path, target: str, *, member_imp
         source.write_bytes(canonical)
 
     alternate = {}
-    if value_conditionals:
+    if value_conditionals or value_matches:
         edited = plan("condition-stale")
-        source.write_bytes(canonical.replace(b"if true {", b"if false {", 1))
+        source.write_bytes(canonical.replace(header + b" {", header.replace(b"true", b"false") + b" {", 1))
         refused = execute("condition-stale", edited)
         require(refused.returncode == 1 and not refused.stdout and b"EXECUTE_STALE" in refused.stderr and
                 not (work / "condition-stale.run.jsonl").exists(), "changed condition accepted a stale plan")
@@ -244,7 +249,7 @@ def project_workflow(run, work: Path, fixtures: Path, target: str, *, member_imp
         source.write_bytes(canonical)
 
     # Declaring an effect is sufficient to require authority even when its body is pure.
-    if compound_assignments or list_spreads or record_shorthands or grouped_exports or indexed_replacements or value_conditionals:
+    if compound_assignments or list_spreads or record_shorthands or grouped_exports or indexed_replacements or value_conditionals or value_matches:
         empty = b"    effects {\n    }"
         require(canonical.count(empty) == 1, "expected one empty action prologue")
         source.write_bytes(canonical.replace(b"readiness", b"annotated").replace(b"read*", b"annotated*").replace(
@@ -560,6 +565,123 @@ def if_expressions(run, work: Path, fixtures: Path, target: str) -> dict:
     report = project_workflow(lambda *args: run(*args, cwd=project), project, fixtures, target,
                               value_conditionals=True)
     return {"fixture_cases": sorted(IF_EXPRESSION_FIXTURES), "pure_cases": cases, "project": report}
+
+
+def match_expressions(run, work: Path, fixtures: Path, target: str) -> dict:
+    directory = fixtures / "match-expressions"
+    require({path.name for path in directory.iterdir()} == set(MATCH_EXPRESSION_FIXTURES),
+            "match expression fixture census differs")
+
+    def invoke(*args):
+        return run(*args, cwd=directory)
+
+    cases = {}
+    for name in ("before", "after", "wrong-label"):
+        source, driver = name + ".opaal", name + "-driver.opaal"
+        checked = json.loads(success(invoke("check", "--format", "json", source), "report check"))
+        require(checked["outcome"] == "complete" and checked["diagnostics"] == [],
+                "report diagnostics differ")
+        success(invoke("format", "--check", source, driver), "canonical report")
+        result = invoke("test", source, "--case", "test_report", "--format", "json")
+        failed = int(name == "wrong-label")
+        require(result.returncode == failed and not result.stderr, f"{name}: named result status differs")
+        test = json.loads(result.stdout)
+        require(test["schema"] == "opaal.test-results.v1" and test["completeness"] == "complete" and
+                test["counts"] == {"discovered": 1, "selected": 1, "passed": 1 - failed,
+                                   "failed": failed, "error": 0, "unrun": 0},
+                f"{name}: named result differs")
+        result = invoke(driver)
+        require(result.returncode == failed and not result.stdout and
+                (b"unexpected report label" in result.stderr if failed else not result.stderr),
+                f"{name}: direct driver differs")
+        cases[name] = test["counts"]
+
+    result = invoke("check", "--format", "json", "incomplete-coverage.opaal")
+    require(result.returncode == 1 and not result.stderr, "incomplete coverage status differs")
+    diagnostic, = json.loads(result.stdout)["diagnostics"]
+    require(diagnostic["code"] == "SIG033" and "Selected" in diagnostic["primary_message"] and
+            len(diagnostic["related"]) == 1, "incomplete coverage witness differs")
+    require(success(invoke("pattern-operands.opaal"), "ordered pattern operands") == b"",
+            "pattern binding driver printed output")
+    name = "pattern-effect.opaal"
+    success(invoke("check", name), "pattern effect source check")
+    success(invoke("test", name, "--list", "--format", "json"), "pattern effect discovery")
+    result = invoke("test", name, "--case", "test_pattern_effect", "--format", "json")
+    report = json.loads(result.stdout)
+    require(result.returncode == 2 and report["failure"] == "TEST_EFFECT" and
+            report["counts"]["unrun"] == 1, "pattern effect escaped pure admission")
+    raw = run(stdin=(directory / "raw-input.opaal").read_bytes())
+    require(raw.returncode == 0 and not raw.stderr and raw.stdout.count(b"ready\n") == 1 and
+            raw.stdout.count(b"missing\n") == 1 and raw.stdout.count(b"...> ") == 14,
+            "raw match expressions did not publish exactly once")
+
+    project = work / "match-project"
+    development = project_workflow(lambda *args: run(*args, cwd=project), project, fixtures, target,
+                                   value_matches=True)
+    floor = work / "match-floor"
+    if VERSION.startswith("1.12."):
+        shutil.copytree(fixtures / "project", floor)
+        shutil.copyfile(directory / "floor.opaal.toml", floor / "opaal.toml")
+        # A syntax error proves the version check wins over source admission.
+        (floor / "tasks.opaal").write_text("let malformed = ;\n")
+        checked = run("check", "--project", "opaal.toml", "--task", "verify",
+                      "--environment", "ci", cwd=floor)
+        require(checked.returncode == 1 and b"PROJECT022" in checked.stderr and
+                b"OP1000" not in checked.stderr, "match project floor did not precede source admission")
+        release_floor = "PROJECT022"
+    else:
+        release_floor = project_workflow(lambda *args: run(*args, cwd=floor), floor, fixtures, target,
+                                         value_matches=True, release_floor=True)
+    effects = match_project_effect(run, work / "match-effect", fixtures, target)
+    return {"fixture_cases": sorted(MATCH_EXPRESSION_FIXTURES), "pure_cases": cases,
+            "project": development, "release_floor": release_floor, "selected_effect": effects}
+
+
+def match_project_effect(run, work: Path, fixtures: Path, target: str) -> dict:
+    shutil.copytree(fixtures / "project", work)
+    tool_lock = {"macos-arm64": "tools-macos.toml", "linux-arm64": "tools-linux-arm64.toml",
+                 "linux-x86_64": "tools-linux.toml"}[target]
+    shutil.copyfile(work / tool_lock, work / "tools.toml")
+    (work / "tasks.opaal").write_text(
+        "import std::time as time\n"
+        "action readiness() -> Int {\n"
+        "    effects { clock.wall, }\n"
+        "    let sampled = match true {\n"
+        "        true => { time::wall_now() }\n"
+        "        false => { time::wall_now() }\n"
+        "    }\n"
+        "    return 8\n"
+        "}\n"
+        "task verify = readiness\n"
+    )
+    args = ("--project", "opaal.toml", "--task", "verify", "--environment", "ci")
+    denied = run("check", *args, cwd=work)
+    require(denied.returncode == 1 and b"CHECK005" in denied.stderr and
+            not list(work.glob("*.run.jsonl")), "clock check acquired authority")
+    authority = work / "authority.toml"
+    authority.write_bytes(authority.read_bytes().replace(b"rules = []\n", b"""
+[[rules]]
+decision = "grant"
+effect = "clock.wall"
+scope = "evaluation"
+required_enforcement = "enforced"
+"""))
+    accepted = success(run("plan", *args, "--expires-in", "900s", "--out", "selected.plan.json",
+                           "--format", "digest", cwd=work), "selected effect plan").decode().strip()
+    require(not list(work.glob("*.run.jsonl")), "planning created a run journal")
+    success(run("execute", "--plan", "selected.plan.json", "--accept", accepted,
+                "--journal", "selected.run.jsonl", cwd=work), "selected effect execution")
+    success(run("audit", "--project", "opaal.toml", "--journal", "selected.run.jsonl",
+                "--out", "selected.audit.json", cwd=work), "selected effect audit")
+    result = json.loads((work / "selected.audit.json").read_bytes())
+    require(result["plan_digest"] == result["accepted_plan_digest"] == accepted and
+            result["primary"]["value_digest"] == "sha256:" + digest(b"8"),
+            "selected effect changed the accepted result identity")
+    events = [event for event in result["events"] if event["kind"] in ("effect-before", "effect-after")]
+    require([event["kind"] for event in events] == ["effect-before", "effect-after"] and
+            all(event["payload"]["effect"] == "clock.wall" for event in events),
+            "match did not record exactly one clock effect")
+    return {"accepted_plan_digest": accepted, "effect": "clock.wall", "count": 1}
 
 
 def typed_tuples(run, fixtures: Path) -> dict:
@@ -1848,6 +1970,71 @@ def explicit_builtin_queries(send, receive, request, work: Path, fixtures: Path,
             "Builtin completion did not replace the full prefixed token")
 
 
+def match_queries(send, receive, request, work: Path, fixtures: Path, encoding: str) -> None:
+    uri = (work / "match-query.opaal").as_uri()
+    document = {"uri": uri}
+    original = (fixtures / "match-expressions/pattern-operands.opaal").read_text()
+    formatting = {"textDocument": document, "options": {"tabSize": 8, "insertSpaces": False}}
+    compact = original.replace('=> {\n        key\n    }\n    _', '=> { key }; _', 1)
+    require(compact != original, "match formatting fixture has no compact arm")
+    send({"method": "textDocument/didOpen", "params": {"textDocument": {
+        **document, "languageId": "opaal", "version": 1, "text": compact}}})
+    require(request("textDocument/formatting", formatting)["result"] == [{
+        "range": {"start": {"line": 0, "character": 0},
+                  "end": {"line": len(compact.splitlines()), "character": 0}},
+        "newText": original,
+    }], "match formatter bytes or edit range differ")
+    send({"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 2},
+          "contentChanges": [{"text": original}]}})
+    require(request("textDocument/formatting", formatting)["result"] == [],
+            "match formatting is not idempotent")
+
+    text = original.replace('["inner", "inner"]', '["界🙂", "inner", "inner"]').replace(
+        '[key, "{key}"]', '["界🙂", key, "{key}"]')
+    lines = text.splitlines()
+    send({"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 3},
+          "contentChanges": [{"text": text}]}})
+    require(receive((uri, 3))["params"]["diagnostics"] == [], "match scope source did not check")
+
+    def position(line, column):
+        prefix = lines[line][:column]
+        character = len(prefix.encode("utf-16-le")) // 2 if encoding == "utf-16" else len(prefix.encode())
+        return {"line": line, "character": character}
+
+    def location(line, column):
+        return {"uri": uri, "range": {"start": position(line, column), "end": position(line, column + 3)}}
+
+    def query(method, line, column, **options):
+        return request("textDocument/" + method, {"textDocument": document,
+                        "position": position(line, column), **options})["result"]
+
+    header_line = next(index for index, line in enumerate(lines) if "{key}" in line)
+    binder_column = lines[header_line].index("key")
+    literal_column = lines[header_line].index("{key}") + 1
+    result_line = header_line + 1
+    result_column = lines[result_line].index("key")
+    declaration = location(header_line, binder_column)
+    for line, column in ((header_line, literal_column), (result_line, result_column)):
+        require(query("definition", line, column) == declaration, "match binder definition range differs")
+        require(query("hover", line, column)["contents"]["value"] == "```opaal\nlet key: String\n```",
+                "match binder hover differs")
+    references = query("references", result_line, result_column, context={"includeDeclaration": True})
+    require(len(references) == 3 and all(site in references for site in
+            (declaration, location(header_line, literal_column), location(result_line, result_column))),
+            "match binding references differ")
+    require("key" in {item["label"] for item in query("completion", result_line, result_column + 1)},
+            "match binding absent from completion")
+    send({"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 4},
+          "contentChanges": [{"text": (fixtures / "match-expressions/incomplete-coverage.opaal").read_text()}]}})
+    diagnostic, = receive((uri, 4))["params"]["diagnostics"]
+    require(diagnostic["code"] == "SIG033" and len(diagnostic["relatedInformation"]) == 1,
+            "match coverage diagnostic or declaration range differs")
+    send({"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": 5},
+          "contentChanges": [{"text": "let invalid = (match true { _ => {}\n"}]}})
+    require(request("textDocument/formatting", formatting)["result"] == [],
+            "invalid match source received a formatting edit")
+
+
 def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dict) -> list[str]:
     observations = []
     for encoding in ("utf-8", "utf-16"):
@@ -1930,6 +2117,8 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
                 observations.append(f"{encoding}: slice endpoint definitions, references, completion and diagnostics")
                 explicit_builtin_queries(send, receive, request, work, fixtures, encoding)
                 observations.append(f"{encoding}: explicit builtin hover, signature, diagnostics and replacement range")
+                match_queries(send, receive, request, work, fixtures, encoding)
+                observations.append(f"{encoding}: match formatting, arm scope, original binder ranges, completion and coverage")
                 documents = [(name, (fixtures / name).read_text()) for name in
                              ("legacy.opaal", "canonical.opaal", "invalid.opaal", "incomplete.opaal")]
                 documents.extend((name, (fixtures / name).read_text()) for name in (
@@ -2516,6 +2705,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
         compound_report = compound_assignment(run, root, fixtures, target)
         indexed_report = indexed_list_replacement(run, root, fixtures, target)
         conditionals_report = if_expressions(run, root, fixtures, target)
+        matches_report = match_expressions(run, root, fixtures, target)
         tuples_report = typed_tuples(run, fixtures)
         loops_report = indexed_iteration(run, root, fixtures)
         comprehensions_report = list_comprehensions(run, root, fixtures, target)
@@ -2545,6 +2735,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
                 "project": project_report, "concise_imports": imports_report, "explicit_member_imports": members_report,
                 "compound_assignment": compound_report, "indexed_list_replacement": indexed_report, "list_literal_spread": spread_report, "record_shorthand": record_report, "grouped_export_prefixes": exports_report,
                 "if_expressions": conditionals_report,
+                "match_expressions": matches_report,
                 "typed_tuples": tuples_report,
                 "indexed_iteration": loops_report,
                 "list_comprehensions": comprehensions_report,

@@ -1,0 +1,14 @@
+enum Choice {
+    Selected(Int),
+    Empty,
+}
+
+let choice = Choice::Selected(2)
+let selected = match choice {
+    Choice::Selected(1) => {
+        true
+    }
+    Choice::Empty => {
+        false
+    }
+}

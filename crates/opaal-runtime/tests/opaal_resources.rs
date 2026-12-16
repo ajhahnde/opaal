@@ -882,6 +882,119 @@ fn slice_depth_is_checked_before_evaluating_a_rust_ast() {
 }
 
 #[test]
+fn value_match_depth_is_checked_at_raw_and_rust_ast_entry_points() {
+    use opaal_syntax::{Expression, ExpressionKind, Script, Statement, StatementKind};
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let source = SourceFile::new(
+                SourceId::new(47),
+                "embedded-match.opaal",
+                "let x = match true { _ => { 1 } }",
+            );
+            let ParseOutcome::Complete(script) = parse_opaal(&source) else {
+                panic!("expected value match");
+            };
+            let statement = &script.statements()[0];
+            let StatementKind::Declaration(mut declaration) = statement.kind().clone() else {
+                panic!("expected declaration");
+            };
+            for wraps in 0..=32 {
+                if wraps >= 31 {
+                    let embedded = Script::new(
+                        vec![Statement::new(
+                            StatementKind::Declaration(declaration.clone()),
+                            statement.span(),
+                        )],
+                        script.span(),
+                    );
+                    let mut scope = ScopeStack::new();
+                    let result = evaluate_in_environment(
+                        &embedded,
+                        &source,
+                        &mut scope,
+                        &mut Environment::new(),
+                        &EvalLimits::default(),
+                    );
+                    assert_eq!(result.is_ok(), wraps == 31, "{result:?}");
+                    if let Err(error) = result {
+                        assert_eq!(error.kind(), &RuntimeErrorKind::ResourceBudgetExceeded);
+                        assert_eq!(error.span().start(), "let x = ".len());
+                        assert!(scope.get("x").is_none());
+                    }
+                }
+                let span = declaration.value.span();
+                declaration.value =
+                    Expression::new(ExpressionKind::List(vec![declaration.value.into()]), span);
+            }
+
+            for levels in [32, 33] {
+                let text = format!(
+                    "let x = {}1{}",
+                    "match true { _ => { ".repeat(levels),
+                    " } }".repeat(levels),
+                );
+                let report = loader(&resource_sources(&text)).analyze_with_limits(
+                    Path::new("/project/main.opaal"),
+                    AnalysisLimits::unlimited(),
+                );
+                assert_eq!(
+                    report.program().is_some(),
+                    levels == 32,
+                    "{:?}",
+                    report.issues()
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn value_match_meters_attempts_and_skips_unselected_operands() {
+    let skipped = program("let answer = match true { true => { 1 }; false => { 10 + 20 + 30 } }");
+    let attempted = program("let answer = match true { false => { 10 + 20 + 30 }; true => { 1 } }");
+    let guard =
+        program("let answer = match true { true if false => { 10 + 20 + 30 }; _ => { 1 } }");
+    let selected = program("let answer = match true { true => { 10 + 20 + 30 }; false => { 1 } }");
+    let minimum_steps = |program: &ModuleProgram| {
+        (0..32)
+            .find(|&steps| {
+                matches!(
+                    execute(
+                        program,
+                        &EvalLimits::pure_opaal(
+                            CancellationToken::never(),
+                            ResourceBudget::steps(steps)
+                        )
+                    )
+                    .primary(),
+                    PrimaryOutcome::Completed(_)
+                )
+            })
+            .expect("selection completes within the test budget")
+    };
+    let minimum = minimum_steps(&skipped);
+    assert_eq!(
+        minimum_steps(&attempted),
+        minimum + 2,
+        "one arm and its literal pattern"
+    );
+    assert_eq!(
+        minimum_steps(&guard),
+        minimum + 3,
+        "one arm, one pattern and one guard"
+    );
+    assert_eq!(
+        minimum_steps(&selected),
+        minimum + 4,
+        "two operators and their two added operands"
+    );
+}
+
+#[test]
 fn indexed_loops_meter_validation_of_composite_items() {
     let items = ["1"; 32].join(", ");
     let legacy = program(&format!("for item in [[{items}]] {{}}"));

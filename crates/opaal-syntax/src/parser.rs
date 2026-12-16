@@ -11,16 +11,17 @@ use crate::{
     EnvironmentStatement, Expression, ExpressionKind, FileRedirection, ForStatement,
     FunctionDefinition, Identifier, IfExpression, IfExpressionArm, IfStatement, IncompleteInput,
     IncompleteReason, IndexExpression, IndexedAssignment, IoNumber, JobStatement, Keyword,
-    ListComprehension, ListItem, ListPattern, Literal, LiteralKind, MatchArm, MatchStatement,
-    MemberExpression, ModuleAliasImport, ModuleExportStatement, ModuleImportSource, NameReference,
-    NominalRecordExpression, NominalRecordFieldExpression, NominalRecordPattern,
-    NominalTypeDeclaration, NominalTypeField, NumberKind, Operator, OutputMode, Parameter, Pattern,
-    PatternField, PipeOperator, Pipeline, QualifiedName, RecordEntry, RecordKey, Redirection,
-    RedirectionKind, Script, Severity, SliceExpression, SourceFile, Span, Stage, StageKind,
-    Statement, StatementKind, StaticEffectArgument, SyntaxClassification, TaskDefinition, Token,
-    TokenKind, TryStatement, TupleSyntax, TypeConstraint, TypeParameter, TypeReference,
-    TypeReferenceKind, UnaryExpression, UnaryOperator, VariantDeclaration, VariantPattern,
-    VariantTypeDeclaration, WhileStatement, Word, WordPart, WordPartKind,
+    ListComprehension, ListItem, ListPattern, Literal, LiteralKind, MatchArm, MatchExpression,
+    MatchExpressionArm, MatchStatement, MemberExpression, ModuleAliasImport, ModuleExportStatement,
+    ModuleImportSource, NameReference, NominalRecordExpression, NominalRecordFieldExpression,
+    NominalRecordPattern, NominalTypeDeclaration, NominalTypeField, NumberKind, Operator,
+    OutputMode, Parameter, Pattern, PatternField, PipeOperator, Pipeline, QualifiedName,
+    RecordEntry, RecordKey, Redirection, RedirectionKind, Script, Severity, SliceExpression,
+    SourceFile, Span, Stage, StageKind, Statement, StatementKind, StaticEffectArgument,
+    SyntaxClassification, TaskDefinition, Token, TokenKind, TryStatement, TupleSyntax,
+    TypeConstraint, TypeParameter, TypeReference, TypeReferenceKind, UnaryExpression,
+    UnaryOperator, VariantDeclaration, VariantPattern, VariantTypeDeclaration, WhileStatement,
+    Word, WordPart, WordPartKind,
 };
 
 /// The result of parsing one source file.
@@ -68,6 +69,8 @@ pub(crate) struct FormatSpans {
     builtin_atoms: Vec<Span>,
     pub(crate) interpolations: Vec<Span>,
     pub(crate) if_arms: Vec<IfArmSpans>,
+    pub(crate) match_lists: Vec<(Span, Span, Span)>,
+    pub(crate) match_arms: Vec<MatchArmSpans>,
     pub(crate) spaced_commas: Vec<Span>,
     pub(crate) comprehension_keywords: Vec<Span>,
     pub(crate) slice_brackets: Vec<(Span, Span, Span)>,
@@ -101,6 +104,14 @@ pub(crate) struct IfArmSpans {
     pub(crate) open: Span,
     pub(crate) close: Span,
     pub(crate) next_else: Option<Span>,
+}
+
+pub(crate) struct MatchArmSpans {
+    pub(crate) list_open: Span,
+    pub(crate) header: Span,
+    pub(crate) arrow: Span,
+    pub(crate) open: Span,
+    pub(crate) close: Span,
 }
 
 pub(crate) fn parse_opaal_for_formatting(source: &SourceFile) -> (ParseOutcome, FormatSpans) {
@@ -138,17 +149,25 @@ fn parse_tokens(
         }
         SyntaxClassification::Complete => None,
     };
+    let may_have_match = has_match_keyword(&tokens);
     if let Some(incomplete) = incomplete
-        && (!can_recover_bracket_expression(incomplete) || !has_bracket_expression_marker(&tokens))
+        && (!can_recover_bracket_expression(incomplete)
+            || !(may_have_match || has_bracket_expression_marker(&tokens)))
     {
         return ControlledParseOutcome::Parsed(ParseOutcome::Incomplete(incomplete));
     }
     let mut parser = Parser::new(source, tokens, is_cancelled, spans);
     let parsed = parser.index_delimiters().and_then(|()| {
-        if let Some(incomplete) = incomplete
-            && parser.bounded_opens.is_empty()
-        {
-            return Err(ParseError::Incomplete(incomplete));
+        if let Some(incomplete) = incomplete {
+            let has_bounded_bracket = !parser.bounded_opens.is_empty();
+            if !has_bounded_bracket && !may_have_match {
+                return Err(ParseError::Incomplete(incomplete));
+            }
+            let parsed = parser.parse_script();
+            if !has_bounded_bracket && !parser.saw_match_expression {
+                return Err(ParseError::Incomplete(incomplete));
+            }
+            return parsed;
         }
         parser.parse_script()
     });
@@ -179,6 +198,12 @@ fn has_bracket_expression_marker(tokens: &[Token]) -> bool {
     })
 }
 
+fn has_match_keyword(tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .any(|token| token.kind() == TokenKind::Keyword(Keyword::Match))
+}
+
 fn can_recover_bracket_expression(incomplete: IncompleteInput) -> bool {
     !matches!(
         incomplete.kind(),
@@ -193,7 +218,8 @@ pub(crate) fn classify_bracket_expressions(
     tokens: &[Token],
     structural: SyntaxClassification,
 ) -> SyntaxClassification {
-    if !has_bracket_expression_marker(tokens)
+    let may_have_match = has_match_keyword(tokens);
+    if !(may_have_match || has_bracket_expression_marker(tokens))
         || matches!(structural, SyntaxClassification::Invalid(_))
         || matches!(structural, SyntaxClassification::Incomplete(input) if !can_recover_bracket_expression(input))
     {
@@ -203,10 +229,15 @@ pub(crate) fn classify_bracket_expressions(
     parser
         .index_delimiters()
         .expect("classification never cancels");
-    if parser.bounded_opens.is_empty() {
+    let has_bounded_bracket = !parser.bounded_opens.is_empty();
+    if !has_bounded_bracket && !may_have_match {
         return structural;
     }
-    match parser.parse_script() {
+    let parsed = parser.parse_script();
+    if !has_bounded_bracket && !parser.saw_match_expression {
+        return structural;
+    }
+    match parsed {
         Ok(_) => SyntaxClassification::Complete,
         Err(ParseError::Incomplete(input)) => SyntaxClassification::Incomplete(input),
         Err(ParseError::Invalid(diagnostic)) => SyntaxClassification::Invalid(*diagnostic),
@@ -252,6 +283,7 @@ pub(crate) fn bracket_operand_context(
     }
     match kind {
         BoundedExpression::Slice => (true, Some(tokens[parser.slice_separators[open]].span())),
+        BoundedExpression::Match => unreachable!("a match does not open a bracket"),
         BoundedExpression::Comprehension => {
             let generator = parser.comprehension_brackets[open].expect("confirmed comprehension");
             let end = parser.delimiter_ends[open];
@@ -261,6 +293,43 @@ pub(crate) fn bracket_operand_context(
                     .find(|token| token.kind() == TokenKind::Keyword(Keyword::In))
                     .is_some_and(|keyword| keyword.span().end() <= cursor);
             (in_operand, None)
+        }
+    }
+}
+
+pub(crate) fn match_operand_context(
+    source: &SourceFile,
+    tokens: &[Token],
+    cursor: usize,
+) -> Option<bool> {
+    if !has_match_keyword(tokens) {
+        return None;
+    }
+    let mut parser = Parser::new(source, tokens.to_vec(), &|| false, None);
+    parser.match_completion = Some(MatchCompletion {
+        cursor,
+        region: None,
+    });
+    let _ = parser
+        .index_delimiters()
+        .and_then(|()| parser.parse_script());
+    parser
+        .match_completion?
+        .region
+        .map(|(_, is_expression)| is_expression)
+}
+
+struct MatchCompletion {
+    cursor: usize,
+    region: Option<(usize, bool)>,
+}
+
+impl MatchCompletion {
+    fn visit(&mut self, start: usize, end: usize, is_expression: bool) {
+        if (start..=end).contains(&self.cursor)
+            && self.region.is_none_or(|(previous, _)| start >= previous)
+        {
+            self.region = Some((start, is_expression));
         }
     }
 }
@@ -281,12 +350,15 @@ const TUPLE_DEPTH_ERROR: &str = "a path containing a tuple can nest at most 32 l
 pub(crate) const COMPREHENSION_DEPTH_ERROR: &str =
     "a path containing a list comprehension can nest at most 32 levels";
 const SLICE_DEPTH_ERROR: &str = "a path containing a slice can nest at most 32 levels";
+pub(crate) const MATCH_DEPTH_ERROR: &str =
+    "a path containing a match expression can nest at most 32 levels";
 
 impl BoundedExpression {
     fn depth_error(self) -> &'static str {
         match self {
             Self::Comprehension => COMPREHENSION_DEPTH_ERROR,
             Self::Slice => SLICE_DEPTH_ERROR,
+            Self::Match => MATCH_DEPTH_ERROR,
         }
     }
 }
@@ -299,6 +371,7 @@ struct Parser<'source, 'control, 'metadata> {
     comprehension_brackets: Vec<Option<usize>>,
     slice_separators: Vec<usize>,
     bounded_opens: Vec<(usize, BoundedExpression)>,
+    delimited_match_starts: Vec<usize>,
     depth_frames: Vec<(usize, Span)>,
     probing_projection: bool,
     projection_commands: Option<Vec<Span>>,
@@ -313,6 +386,13 @@ struct Parser<'source, 'control, 'metadata> {
     control_condition_depth: usize,
     block_header_depth: Option<usize>,
     if_expression_header_depth: Option<usize>,
+    match_expression_header_depth: Option<usize>,
+    match_arm_depth: Option<usize>,
+    match_expression_spans: Vec<Span>,
+    may_have_match: bool,
+    saw_match_expression: bool,
+    invalid_match_arm: bool,
+    match_completion: Option<MatchCompletion>,
     loop_header_depth: Option<usize>,
     value_chain_depth: usize,
     if_expression_spans: Vec<Span>,
@@ -330,12 +410,14 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         is_cancelled: &'control dyn Fn() -> bool,
         format_spans: Option<&'metadata mut FormatSpans>,
     ) -> Self {
+        let may_have_match = has_match_keyword(&tokens);
         Self {
             source,
             delimiter_ends: vec![0; tokens.len()],
             comprehension_brackets: vec![None; tokens.len()],
             slice_separators: vec![0; tokens.len()],
             bounded_opens: Vec::new(),
+            delimited_match_starts: Vec::new(),
             depth_frames: Vec::new(),
             probing_projection: false,
             projection_commands: None,
@@ -352,6 +434,13 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
             control_condition_depth: 0,
             block_header_depth: None,
             if_expression_header_depth: None,
+            match_expression_header_depth: None,
+            match_arm_depth: None,
+            match_expression_spans: Vec::new(),
+            may_have_match,
+            saw_match_expression: false,
+            invalid_match_arm: false,
+            match_completion: None,
             loop_header_depth: None,
             value_chain_depth: 0,
             if_expression_spans: Vec::new(),
@@ -363,12 +452,19 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         }
     }
 
-    fn parse_script(mut self) -> ParseResult<Script> {
+    fn parse_script(&mut self) -> ParseResult<Script> {
         let has_tuple_candidate = self.group_commas.iter().any(Option::is_some);
         if has_tuple_candidate {
             self.preflight_tuple_depth()?;
         }
-        let statements = self.parse_statement_list(None)?;
+        let statements = match self.parse_statement_list(None) {
+            Err(ParseError::Incomplete(_)) if self.invalid_match_arm => {
+                return Err(ParseError::InvalidMany(std::mem::take(
+                    &mut self.diagnostics,
+                )));
+            }
+            result => result?,
+        };
         self.skip_separators();
         if !self.is_end() {
             let ParseError::Invalid(diagnostic) =
@@ -379,7 +475,9 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
             self.diagnostics.push(*diagnostic);
         }
         if !self.diagnostics.is_empty() {
-            return Err(ParseError::InvalidMany(self.diagnostics));
+            return Err(ParseError::InvalidMany(std::mem::take(
+                &mut self.diagnostics,
+            )));
         }
         let script = Script::new(
             statements,
@@ -400,58 +498,266 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 Err(TupleDepthError::SliceExceeded(span)) => {
                     return Err(self.invalid_at(span, SLICE_DEPTH_ERROR));
                 }
+                Err(TupleDepthError::MatchExceeded(span)) => {
+                    return Err(self.invalid_at(span, MATCH_DEPTH_ERROR));
+                }
             }
         }
-        Ok(script.with_inline_exports(self.inline_exports))
+        Ok(script.with_inline_exports(std::mem::take(&mut self.inline_exports)))
     }
 
     fn index_delimiters(&mut self) -> ParseResult<()> {
+        #[derive(Default)]
+        struct Frame {
+            open: Option<usize>,
+            chain: bool,
+            match_start: Option<usize>,
+            possible_match_list: Option<usize>,
+            value_if: bool,
+            value_block: bool,
+            value_statement: bool,
+            closure: bool,
+            record: bool,
+        }
+
         // Index, generic-call, and tuple lookahead share one delimiter census.
-        let mut delimiters = Vec::new();
+        let mut delimiters = vec![Frame::default()];
+        let mut previous = None;
+        let mut previous_on_line = false;
+        let mut closed_value_block = false;
         for (position, token) in self.tokens.iter().enumerate() {
             self.check_cancelled()?;
+            let frame = delimiters
+                .last_mut()
+                .expect("there is always a source frame");
+            let continues_operand = frame.value_statement
+                && matches!(
+                    previous,
+                    Some(
+                        TokenKind::Operator(
+                            Operator::Assign
+                                | Operator::Plus
+                                | Operator::Minus
+                                | Operator::Star
+                                | Operator::Slash
+                                | Operator::Percent
+                                | Operator::Bang
+                                | Operator::Equal
+                                | Operator::NotEqual
+                                | Operator::Less
+                                | Operator::LessEqual
+                                | Operator::Greater
+                                | Operator::GreaterEqual
+                                | Operator::Range
+                                | Operator::RangeInclusive
+                        ) | TokenKind::Keyword(Keyword::In)
+                    )
+                );
+            let mut closes_value_block = false;
             match token.kind() {
                 TokenKind::Delimiter(
                     Delimiter::LeftParenthesis | Delimiter::LeftBracket | Delimiter::LeftBrace,
                 )
                 | TokenKind::DoubleQuoteStart
                 | TokenKind::InterpolationStart => {
-                    delimiters.push((position, false));
+                    let brace = token.kind() == TokenKind::Delimiter(Delimiter::LeftBrace);
+                    let possible_match_list = if brace { frame.match_start } else { None };
+                    let record = brace
+                        && self.may_have_match
+                        && self
+                            .next_non_layout_position(position + 1)
+                            .is_some_and(|field| {
+                                self.tokens[field].kind() == TokenKind::Identifier
+                                    && self.next_non_layout_position(field + 1).is_some_and(
+                                        |colon| {
+                                            self.tokens[colon].kind()
+                                                == TokenKind::Operator(Operator::Colon)
+                                                && !self.tokens.get(colon + 1).is_some_and(
+                                                    |second| {
+                                                        second.kind()
+                                                            == TokenKind::Operator(Operator::Colon)
+                                                            && self.tokens[colon]
+                                                                .is_adjacent_to(second)
+                                                    },
+                                                )
+                                        },
+                                    )
+                            });
+                    // A record in the condition leaves the value block ahead of us.
+                    let value_block = brace && frame.value_if && !record;
+                    if value_block {
+                        frame.value_if = false;
+                    }
+                    delimiters.push(Frame {
+                        open: Some(position),
+                        possible_match_list,
+                        value_block,
+                        closure: brace
+                            && self.tokens.get(position + 1).is_some_and(|marker| {
+                                token.is_adjacent_to(marker)
+                                    && matches!(
+                                        marker.kind(),
+                                        TokenKind::Operator(Operator::Pipe | Operator::Or)
+                                    )
+                            }),
+                        record,
+                        ..Frame::default()
+                    });
                 }
                 TokenKind::Delimiter(
                     Delimiter::RightParenthesis | Delimiter::RightBracket | Delimiter::RightBrace,
                 )
                 | TokenKind::DoubleQuoteEnd => {
-                    if let Some((open, _)) = delimiters.pop() {
+                    if delimiters.len() > 1 {
+                        let frame = delimiters.pop().expect("a delimited frame is open");
+                        let open = frame.open.expect("only the source frame has no opener");
                         self.delimiter_ends[open] = position;
+                        closes_value_block = frame.value_block;
                     }
                 }
                 TokenKind::Operator(Operator::Comma) => {
-                    if let Some(&(open, chain)) = delimiters.last()
+                    if let Some(open) = frame.open
                         && self.tokens[open].kind()
                             == TokenKind::Delimiter(Delimiter::LeftParenthesis)
                         && self.group_commas[open].is_none()
                     {
                         self.group_commas[open] = Some(position);
-                        self.group_has_chain[open] = chain;
+                        self.group_has_chain[open] = frame.chain;
                     }
                 }
                 TokenKind::Operator(
                     Operator::Pipe | Operator::PipeBoth | Operator::Or | Operator::And,
                 ) => {
-                    if let Some((_, chain)) = delimiters.last_mut() {
-                        *chain = true;
+                    frame.chain = true;
+                }
+                TokenKind::Operator(Operator::Semicolon) => {
+                    frame.match_start = None;
+                    frame.value_if = false;
+                    frame.value_statement = false;
+                }
+                TokenKind::Newline if !continues_operand => frame.value_statement = false,
+                TokenKind::Keyword(
+                    Keyword::Let | Keyword::Mut | Keyword::Return | Keyword::Throw,
+                ) if !previous_on_line
+                    || matches!(
+                        previous,
+                        Some(
+                            TokenKind::Delimiter(Delimiter::LeftBrace)
+                                | TokenKind::Operator(Operator::Semicolon)
+                        )
+                    ) =>
+                {
+                    frame.value_statement = true;
+                }
+                TokenKind::Operator(Operator::MatchArrow) => {
+                    if let Some(start) = frame.possible_match_list.take() {
+                        self.delimited_match_starts.push(start);
                     }
                 }
                 TokenKind::Keyword(Keyword::For) => {
-                    if let Some(&(open, _)) = delimiters.last()
+                    if let Some(open) = frame.open
                         && self.tokens[open].kind() == TokenKind::Delimiter(Delimiter::LeftBracket)
                     {
                         self.comprehension_brackets[open].get_or_insert(position);
                     }
                 }
+                TokenKind::Keyword(Keyword::Match) => {
+                    frame.match_start = None;
+                    let follows_delimited_item = previous
+                        == Some(TokenKind::Operator(Operator::Comma))
+                        && frame.open.is_some_and(|open| {
+                            matches!(
+                                self.tokens[open].kind(),
+                                TokenKind::Delimiter(
+                                    Delimiter::LeftBracket | Delimiter::LeftParenthesis
+                                )
+                            )
+                        });
+                    if matches!(
+                        previous,
+                        Some(
+                            TokenKind::Delimiter(
+                                Delimiter::LeftParenthesis | Delimiter::LeftBracket
+                            ) | TokenKind::InterpolationStart
+                        )
+                    ) || (frame.value_block
+                        && previous == Some(TokenKind::Delimiter(Delimiter::LeftBrace)))
+                        || (frame.value_statement
+                            && previous == Some(TokenKind::Operator(Operator::Assign)))
+                    {
+                        self.delimited_match_starts.push(position);
+                    } else if frame.closure
+                        || ((previous_on_line
+                            || continues_operand
+                            || follows_delimited_item
+                            || (frame.record
+                                && previous == Some(TokenKind::Operator(Operator::Colon))))
+                            && matches!(
+                                previous,
+                                Some(
+                                    TokenKind::Keyword(
+                                        Keyword::Return
+                                            | Keyword::Throw
+                                            | Keyword::If
+                                            | Keyword::While
+                                            | Keyword::Match
+                                            | Keyword::In
+                                    ) | TokenKind::Operator(
+                                        Operator::Assign
+                                            | Operator::AddAssign
+                                            | Operator::SubtractAssign
+                                            | Operator::MultiplyAssign
+                                            | Operator::DivideAssign
+                                            | Operator::RemainderAssign
+                                            | Operator::Comma
+                                            | Operator::Colon
+                                            | Operator::And
+                                            | Operator::Or
+                                            | Operator::Pipe
+                                            | Operator::PipeBoth
+                                            | Operator::Equal
+                                            | Operator::NotEqual
+                                            | Operator::Less
+                                            | Operator::LessEqual
+                                            | Operator::Greater
+                                            | Operator::GreaterEqual
+                                            | Operator::Plus
+                                            | Operator::Minus
+                                            | Operator::Star
+                                            | Operator::Slash
+                                            | Operator::Percent
+                                            | Operator::Bang
+                                            | Operator::Range
+                                            | Operator::RangeInclusive
+                                            | Operator::Spread
+                                    )
+                                )
+                            ))
+                    {
+                        // Confirm the arm arrow before turning a possible command word
+                        // into a depth marker for all its ancestors.
+                        frame.match_start = Some(position);
+                    }
+                }
+                TokenKind::Keyword(Keyword::If) => {
+                    frame.value_if = (previous_on_line || continues_operand)
+                        && matches!(
+                            previous,
+                            Some(
+                                TokenKind::Operator(
+                                    Operator::Assign | Operator::Colon | Operator::Comma
+                                ) | TokenKind::Keyword(Keyword::Return | Keyword::Throw)
+                                    | TokenKind::Delimiter(
+                                        Delimiter::LeftParenthesis | Delimiter::LeftBracket
+                                    )
+                                    | TokenKind::InterpolationStart
+                            )
+                        )
+                        || frame.value_if && previous == Some(TokenKind::Keyword(Keyword::Else));
+                }
+                TokenKind::Keyword(Keyword::Else) if closed_value_block => frame.value_if = true,
                 TokenKind::Operator(Operator::Colon) => {
-                    if let Some(&(open, _)) = delimiters.last()
+                    if let Some(open) = frame.open
                         && self.tokens[open].kind() == TokenKind::Delimiter(Delimiter::LeftBracket)
                     {
                         self.slice_separators[open] = position;
@@ -459,7 +765,23 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 }
                 _ => {}
             }
+            if !matches!(
+                token.kind(),
+                TokenKind::Whitespace
+                    | TokenKind::Newline
+                    | TokenKind::Comment
+                    | TokenKind::DocumentationComment
+                    | TokenKind::LineContinuation
+            ) {
+                previous = Some(token.kind());
+                previous_on_line = true;
+                closed_value_block = closes_value_block;
+            } else if token.kind() == TokenKind::Newline {
+                previous_on_line = false;
+            }
         }
+        self.delimited_match_starts.sort_unstable();
+        self.delimited_match_starts.dedup();
         self.confirm_bounded_brackets()
     }
 
@@ -529,7 +851,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
     }
 
     fn enter_payload(&mut self, unless_empty: Option<Delimiter>) -> ParseResult<()> {
-        if !self.bounded_opens.is_empty()
+        if (self.may_have_match || !self.bounded_opens.is_empty())
             && !self.probing_projection
             && !unless_empty.is_some_and(|close| self.followed_by_delimiter(self.position, close))
         {
@@ -556,18 +878,33 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         {
             self.depth_frames.pop();
         }
-        if self.depth_frames.len() + self.if_expression_spans.len() >= MAX_COMPREHENSION_DEPTH {
+        if self.depth_frames.len()
+            + self.if_expression_spans.len()
+            + self.match_expression_spans.len()
+            >= MAX_COMPREHENSION_DEPTH
+        {
             let next = self
                 .bounded_opens
                 .partition_point(|&(candidate, _)| candidate < open);
-            if let Some(kind) = self.active_bounded_expression.or_else(|| {
+            let bounded = self.active_bounded_expression.or_else(|| {
                 self.bounded_opens
                     .get(next)
                     .filter(|&&(candidate, _)| candidate < end)
                     .map(|&(_, kind)| kind)
-            }) {
+            });
+            let bounded = bounded.or_else(|| {
+                let next_match = self
+                    .delimited_match_starts
+                    .partition_point(|&start| start < open);
+                self.delimited_match_starts
+                    .get(next_match)
+                    .is_some_and(|&start| start < end)
+                    .then_some(BoundedExpression::Match)
+            });
+            if let Some(kind) = bounded {
                 let mut levels: Vec<_> = self.depth_frames.iter().map(|&(_, span)| span).collect();
                 levels.extend(self.if_expression_spans.iter().copied());
+                levels.extend(self.match_expression_spans.iter().copied());
                 levels.push(self.tokens[open].span());
                 levels.sort_unstable_by_key(|span| span.start());
                 return Err(self.invalid_at(levels[MAX_COMPREHENSION_DEPTH], kind.depth_error()));
@@ -1633,7 +1970,10 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
             self.if_expression_header_depth = previous;
             let condition = condition?;
             self.skip_inline();
-            let (value, open, close) = self.parse_if_expression_arm()?;
+            let (value, open, close) = self.parse_braced_value(
+                "if expression arm requires `{`",
+                "if expression arm requires exactly one expression",
+            )?;
             arms.push(IfExpressionArm { condition, value });
             self.skip_layout();
             if self.is_end() {
@@ -1655,7 +1995,10 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 break;
             }
         }
-        let (fallback, open, close) = self.parse_if_expression_arm()?;
+        let (fallback, open, close) = self.parse_braced_value(
+            "if expression arm requires `{`",
+            "if expression arm requires exactly one expression",
+        )?;
         if let Some(spans) = &mut self.format_spans {
             spans.if_arms.push(IfArmSpans {
                 conditional: start,
@@ -1670,12 +2013,16 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         ))
     }
 
-    fn parse_if_expression_arm(&mut self) -> ParseResult<(Expression, Span, Span)> {
+    fn parse_braced_value(
+        &mut self,
+        missing_open: &str,
+        missing_close: &str,
+    ) -> ParseResult<(Expression, Span, Span)> {
         if self.probing_projection && self.at_delimiter(Some(Delimiter::LeftBrace)) {
             let (open, close) = self.skip_probe_payload()?;
             return Ok((self.probe_placeholder(open), open, close));
         }
-        let open = self.expect_delimiter(Delimiter::LeftBrace, "if expression arm requires `{`")?;
+        let open = self.expect_delimiter(Delimiter::LeftBrace, missing_open)?;
         let previous = self.continuation_depth;
         self.continuation_depth += 1;
         self.skip_layout();
@@ -1683,10 +2030,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         self.continuation_depth = previous;
         let value = value?;
         self.skip_layout();
-        let close = self.expect_delimiter(
-            Delimiter::RightBrace,
-            "if expression arm requires exactly one expression",
-        )?;
+        let close = self.expect_delimiter(Delimiter::RightBrace, missing_close)?;
         Ok((value, open.span(), close.span()))
     }
 
@@ -1824,6 +2168,17 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
 
     fn parse_match_arm(&mut self) -> ParseResult<MatchArm> {
         let start = self.current_span()?;
+        let (pattern, guard, _) = self.parse_match_arm_header()?;
+        let body = self.parse_block()?;
+        Ok(MatchArm {
+            pattern,
+            guard,
+            span: self.span(start.start(), body.span.end()),
+            body,
+        })
+    }
+
+    fn parse_match_arm_header(&mut self) -> ParseResult<(Pattern, Option<Expression>, Span)> {
         let pattern = self.parse_pattern()?;
         self.skip_inline();
         let guard = if self.take_keyword(Keyword::If).is_some() {
@@ -1833,15 +2188,190 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
             None
         };
         self.skip_inline();
-        self.expect_operator(Operator::MatchArrow, "match arm requires `=>`")?;
+        let arrow = self.expect_operator(Operator::MatchArrow, "match arm requires `=>`")?;
         self.skip_layout();
-        let body = self.parse_block()?;
-        Ok(MatchArm {
+        Ok((pattern, guard, arrow.span()))
+    }
+
+    fn parse_match_expression(&mut self) -> ParseResult<Expression> {
+        let start = self.current_span()?;
+        if !self.probing_projection {
+            self.saw_match_expression = true;
+        }
+        let inherited = self
+            .active_bounded_expression
+            .replace(BoundedExpression::Match);
+        let result = self.parse_match_expression_contents(start);
+        self.active_bounded_expression = inherited;
+        if result.is_ok() && !self.probing_projection {
+            self.completed_bounded_expressions += 1;
+            self.last_bounded_expression = Some(BoundedExpression::Match);
+        }
+        result
+    }
+
+    fn parse_match_expression_contents(&mut self, start: Span) -> ParseResult<Expression> {
+        self.check_bounded_path(self.position, self.position)?;
+        self.match_expression_spans.push(start);
+        let result = self.parse_match_subject_and_arms(start);
+        self.match_expression_spans.pop();
+        result
+    }
+
+    fn parse_match_subject_and_arms(&mut self, start: Span) -> ParseResult<Expression> {
+        self.take();
+        self.skip_inline();
+        let header_depth = self.continuation_depth;
+        let previous_header = self.match_expression_header_depth.replace(header_depth);
+        let subject = self.parse_block_header_expression();
+        self.match_expression_header_depth = previous_header;
+        self.continuation_depth = header_depth;
+        if !self.probing_projection
+            && let Some(completion) = &mut self.match_completion
+        {
+            let end = self
+                .tokens
+                .get(self.position)
+                .map_or(self.source.len(), |token| token.span().start());
+            completion.visit(start.end(), end, true);
+        }
+        let subject = subject?;
+        self.skip_inline();
+        if self.probing_projection && self.at_delimiter(Some(Delimiter::LeftBrace)) {
+            let (_, close) = self.skip_probe_payload()?;
+            return Ok(self.probe_placeholder(self.span(start.start(), close.end())));
+        }
+        let open_position = self.position;
+        let open = self.expect_delimiter(
+            Delimiter::LeftBrace,
+            "match expression requires an arm list",
+        )?;
+        if let Some(completion) = &mut self.match_completion {
+            let close = self.delimiter_ends[open_position];
+            let end = if close > open_position {
+                self.tokens[close].span().start()
+            } else {
+                self.source.len()
+            };
+            completion.visit(open.span().end(), end, true);
+        }
+        let preceding_depth = self.continuation_depth;
+        self.continuation_depth += 1;
+        let previous_arm_depth = self.match_arm_depth.replace(self.continuation_depth);
+        let arms = self.parse_match_expression_arms(open.span());
+        self.match_arm_depth = previous_arm_depth;
+        self.continuation_depth = preceding_depth;
+        let (arms, close) = arms?;
+        if let Some(spans) = &mut self.format_spans {
+            spans.match_lists.push((start, open.span(), close));
+        }
+        Ok(Expression::new(
+            ExpressionKind::Match(Box::new(MatchExpression { subject, arms })),
+            self.span(start.start(), close.end()),
+        ))
+    }
+
+    fn parse_match_expression_arms(
+        &mut self,
+        list_open: Span,
+    ) -> ParseResult<(Vec<MatchExpressionArm>, Span)> {
+        self.skip_separators();
+        if self.at_delimiter(Some(Delimiter::RightBrace)) {
+            let error = self.invalid_here("match expression requires at least one arm");
+            self.record_match_arm_error(error)?;
+        }
+        let mut arms = Vec::new();
+        loop {
+            self.check_cancelled()?;
+            if let Some(close) = self.take_delimiter(Delimiter::RightBrace) {
+                return Ok((arms, close.span()));
+            }
+            let arm_start = self.position;
+            let arm_depth = self.continuation_depth;
+            let arm = self.parse_match_expression_arm(list_open);
+            self.continuation_depth = arm_depth;
+            match arm {
+                Ok(arm) => arms.push(arm),
+                Err(error) => {
+                    self.record_match_arm_error(error)?;
+                    self.recover_match_expression_arm(arm_start)?;
+                    self.skip_separators();
+                    continue;
+                }
+            }
+            self.skip_inline();
+            if self.at_delimiter(Some(Delimiter::RightBrace)) {
+                continue;
+            }
+            if !self.at_statement_separator() {
+                let error =
+                    self.expected("match arms require a separator", IncompleteReason::Brace);
+                self.record_match_arm_error(error)?;
+                self.recover_match_expression_arm(self.position)?;
+            }
+            self.skip_separators();
+        }
+    }
+
+    fn parse_match_expression_arm(&mut self, list_open: Span) -> ParseResult<MatchExpressionArm> {
+        let header = self.current_span()?;
+        let (pattern, guard, arrow) = self.parse_match_arm_header()?;
+        let (value, open, close) = self.parse_braced_value(
+            "match expression arm requires `{`",
+            "match expression arm requires exactly one expression",
+        )?;
+        if let Some(spans) = &mut self.format_spans {
+            spans.match_arms.push(MatchArmSpans {
+                list_open,
+                header,
+                arrow,
+                open,
+                close,
+            });
+        }
+        Ok(MatchExpressionArm {
             pattern,
             guard,
-            span: self.span(start.start(), body.span.end()),
-            body,
+            value,
+            span: self.span(header.start(), close.end()),
         })
+    }
+
+    fn record_match_arm_error(&mut self, error: ParseError) -> ParseResult<()> {
+        match error {
+            ParseError::Invalid(diagnostic) => {
+                self.invalid_match_arm = true;
+                self.diagnostics.push(*diagnostic);
+                Ok(())
+            }
+            error => Err(error),
+        }
+    }
+
+    fn recover_match_expression_arm(&mut self, start: usize) -> ParseResult<()> {
+        // Start at the arm's opener so an error inside a balanced operand
+        // cannot turn the operand's newlines into arm separators.
+        let failed = self.position;
+        self.position = start;
+        while let Some(kind) = self.current_kind() {
+            self.check_cancelled()?;
+            if self.position >= failed {
+                if self.at_statement_separator() || self.at_delimiter(Some(Delimiter::RightBrace)) {
+                    break;
+                }
+                if matches!(
+                    kind,
+                    TokenKind::Delimiter(Delimiter::RightBracket | Delimiter::RightParenthesis)
+                ) {
+                    return Err(ParseError::InvalidMany(std::mem::take(
+                        &mut self.diagnostics,
+                    )));
+                }
+            }
+            let close = self.delimiter_ends[self.position];
+            self.position = self.position.max(close) + 1;
+        }
+        Ok(())
     }
 
     fn parse_pattern(&mut self) -> ParseResult<Pattern> {
@@ -2381,7 +2911,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         if let Some(TokenKind::Keyword(keyword)) = self.current_kind()
             && !matches!(
                 keyword,
-                Keyword::Null | Keyword::True | Keyword::False | Keyword::If
+                Keyword::Null | Keyword::True | Keyword::False | Keyword::If | Keyword::Match
             )
         {
             return Err(
@@ -2442,6 +2972,16 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
             items.push(item);
         }
         let span = self.span(start.start(), end);
+        if !self.probing_projection
+            && let Some(completion) = &mut self.match_completion
+            && completion.region.is_some_and(|(_, in_match)| in_match)
+        {
+            let end = self
+                .tokens
+                .get(self.position)
+                .map_or(self.source.len(), |token| token.span().start());
+            completion.visit(span.start(), end, false);
+        }
         if self.probing_projection
             && let Some(commands) = &mut self.projection_commands
         {
@@ -2708,7 +3248,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                     WordPart::new(WordPartKind::EscapedBrace, token.span())
                 }
                 TokenKind::InterpolationStart => {
-                    if literal && !self.bounded_opens.is_empty() {
+                    if literal && (self.may_have_match || !self.bounded_opens.is_empty()) {
                         self.enter_payload_at(open_position)?;
                         literal = false;
                     }
@@ -3344,15 +3884,17 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         if self.current_kind() == Some(TokenKind::AtWord) {
             return Ok(self.postfix_layout_end(self.position + 1));
         }
-        if !self.at_keyword(Keyword::If) {
-            return Ok(self.after_payload(self.position));
-        }
-        // Find the end of an if receiver before descending into its arms.
+        let parse = match self.current_kind() {
+            Some(TokenKind::Keyword(Keyword::If)) => Self::parse_if_expression,
+            Some(TokenKind::Keyword(Keyword::Match)) => Self::parse_match_expression,
+            _ => return Ok(self.after_payload(self.position)),
+        };
+        // Find the end of a conditional receiver before descending into its arms.
         let position = self.position;
         let continuation = self.continuation_depth;
         let spans = self.format_spans.take();
         self.probing_projection = true;
-        let primary = self.parse_if_expression();
+        let primary = parse(self);
         let suffix = self.postfix_layout_end(self.position);
         self.position = position;
         self.continuation_depth = continuation;
@@ -3407,6 +3949,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         }
         match kind {
             TokenKind::Keyword(Keyword::If) => self.parse_if_expression(),
+            TokenKind::Keyword(Keyword::Match) => self.parse_match_expression(),
             TokenKind::Delimiter(Delimiter::LeftBracket) => self.parse_list(),
             TokenKind::Delimiter(Delimiter::LeftBrace) if self.starts_closure() => {
                 self.parse_closure_expression()
@@ -3938,6 +4481,19 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 {
                     return true;
                 }
+                if self
+                    .match_expression_header_depth
+                    .is_some_and(|depth| depth + 1 == self.continuation_depth)
+                    && next_position.is_some_and(|open| {
+                        self.tokens[open].kind() == TokenKind::Delimiter(Delimiter::LeftBrace)
+                            && self.after_payload(open).is_some_and(|after| {
+                                self.tokens[after].kind()
+                                    == TokenKind::Delimiter(Delimiter::RightParenthesis)
+                            })
+                    })
+                {
+                    return true;
+                }
                 if let (Some(position), Some(next)) = (next_position, next)
                     && next.kind() == TokenKind::Operator(Operator::Minus)
                     && !self
@@ -3983,7 +4539,9 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 | TokenKind::Number(_)
                 | TokenKind::SingleQuoted
                 | TokenKind::DoubleQuoteStart
-                | TokenKind::Keyword(Keyword::Null | Keyword::True | Keyword::False | Keyword::If)
+                | TokenKind::Keyword(
+                    Keyword::Null | Keyword::True | Keyword::False | Keyword::If | Keyword::Match,
+                )
                 | TokenKind::Delimiter(
                     Delimiter::LeftParenthesis | Delimiter::LeftBracket | Delimiter::LeftBrace,
                 )
@@ -4028,6 +4586,9 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         };
         match self.tokens[first].kind() {
             TokenKind::Delimiter(Delimiter::RightBrace) => {
+                if self.match_expression_header_depth == Some(self.continuation_depth) {
+                    return false;
+                }
                 // An empty brace at the end of a new loop header is its body.
                 if self.loop_header_depth == Some(self.continuation_depth)
                     && self.next_non_inline(first + 1).is_none_or(|after| {
@@ -4149,13 +4710,17 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                     | TokenKind::DocumentationComment
                     | TokenKind::LineContinuation
             )
-        ) || (self.continuation_depth > 0 && self.current_kind() == Some(TokenKind::Newline))
+        ) || (self.inline_newlines() && self.current_kind() == Some(TokenKind::Newline))
         {
             if (self.is_cancelled)() {
                 break;
             }
             self.position += 1;
         }
+    }
+
+    fn inline_newlines(&self) -> bool {
+        self.continuation_depth > 0 && self.match_arm_depth != Some(self.continuation_depth)
     }
 
     fn skip_layout(&mut self) {
@@ -4413,7 +4978,7 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                     | TokenKind::Comment
                     | TokenKind::DocumentationComment
                     | TokenKind::LineContinuation
-            ) || (self.continuation_depth > 0 && token.kind() == TokenKind::Newline)
+            ) || (self.inline_newlines() && token.kind() == TokenKind::Newline)
             {
                 position += 1;
                 continue;

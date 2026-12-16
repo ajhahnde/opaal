@@ -1,0 +1,132 @@
+================
+Value match arms inside continued expressions and leading statement match
+================
+
+let labels = (match flag {
+    true if ready => { {text: "ready"} }
+    false => { {text: "waiting"} };
+}, 0)
+match flag { _ => { return 1 } }
+match flag { _ => { 1 } }
+let empty = match (Empty {}) { _ => { true } }
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (tuple_expression
+      (match_expression
+        subject: (identifier)
+        (match_expression_arm
+          pattern: (boolean)
+          guard: (identifier)
+          value: (value_block
+            (record_expression
+              (record_field
+                name: (identifier)
+                value: (double_quoted_string)))))
+        (match_expression_arm
+          pattern: (boolean)
+          value: (value_block
+            (record_expression
+              (record_field
+                name: (identifier)
+                value: (double_quoted_string))))))
+      (integer)))
+  (match_statement
+    value: (identifier)
+    (match_arm
+      pattern: (identifier)
+      body: (block
+        (return_statement
+          value: (integer)))))
+  (match_statement
+    value: (identifier)
+    (match_arm
+      pattern: (identifier)
+      body: (block
+        (job_statement
+          (integer)))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (match_expression
+      subject: (grouped_expression
+        (nominal_record_expression
+          type: (identifier)))
+      (match_expression_arm
+        pattern: (identifier)
+        value: (value_block
+          (boolean))))))
+
+================
+Empty value arm recovers at its close and keeps following declarations
+================
+
+let a = (match flag {
+    true => {}
+    false => { 2 }
+})
+let following = 3
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (match_expression
+        subject: (identifier)
+        (match_expression_arm
+          pattern: (boolean)
+          value: (value_block (MISSING identifier)))
+        (match_expression_arm
+          pattern: (boolean)
+          value: (value_block (integer))))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (integer)))
+
+================
+Empty named subject arm list keeps the following declaration
+================
+
+let invalid = (match Empty {})
+let following = true
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (match_expression
+        subject: (identifier)
+        (invalid_match_arm_list))))
+  (binding_declaration
+    pattern: (identifier)
+    value: (boolean)))
+
+================
+Continued subject allows an explicit nominal construction and projection
+================
+
+let first = (match Box {value: true}
+    .value
+    { _ => { 1 } })
+
+----------------
+
+(source_file
+  (binding_declaration
+    pattern: (identifier)
+    value: (grouped_expression
+      (match_expression
+        subject: (member_expression
+          object: (nominal_record_expression
+            type: (identifier)
+            (record_field name: (identifier) value: (boolean)))
+          member: (identifier))
+        (match_expression_arm
+          pattern: (identifier)
+          value: (value_block (integer)))))))
