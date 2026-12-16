@@ -55,15 +55,16 @@
 (member_expression member: (identifier) @property)
 (effect family: (identifier) @module operation: (identifier) @function)
 
-(dynamic_reference) @variable.builtin
+((builtin_reference) @variable.builtin
+ (#any-of? @variable.builtin "@status" "@args"))
+
+((call_expression function: (builtin_reference) @function.builtin)
+ (#any-of? @function.builtin "@env" "@float" "@glob" "@int"))
 
 ((type_reference name: (identifier) @type.builtin)
  (#any-of? @type.builtin
   "Any" "Bool" "ByteSize" "Bytes" "Closure" "Duration" "Error" "Float"
   "Function" "Int" "List" "Null" "Path" "Range" "Record" "Status" "String" "Table"))
-
-((call_expression function: (identifier) @function.builtin)
- (#any-of? @function.builtin "env" "float" "glob" "int"))
 
 ([
   (command !force name: (command_name) @function.builtin)

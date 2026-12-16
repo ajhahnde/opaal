@@ -58,7 +58,7 @@ fn initialize_negotiates_utf8_and_advertises_only_the_first_slice() {
     );
     assert_eq!(
         output[0]["result"]["capabilities"]["completionProvider"],
-        json!({"resolveProvider": false})
+        json!({"resolveProvider": false, "triggerCharacters": ["@"]})
     );
     assert_eq!(output[0]["result"]["capabilities"]["hoverProvider"], true);
     assert_eq!(

@@ -234,7 +234,7 @@ try {
     export SAMPLE = \"inside\"
     throw \"stop\"
 } catch error {
-    observed = [value, env(\"SAMPLE\"), error.message]
+    observed = [value, @env(\"SAMPLE\"), error.message]
 }
 observed";
     assert_eq!(

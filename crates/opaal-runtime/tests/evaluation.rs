@@ -67,24 +67,41 @@ fn double_quoted_values_interpolate_scalars_and_record_keys() {
 
 #[test]
 fn ratified_numeric_conversions_are_callable_expressions() {
-    assert_eq!(ok("int(3.9)"), int(3));
+    assert_eq!(ok("@int(3.9)"), int(3));
     assert_eq!(
-        ok("float(7)"),
+        ok("@float(7)"),
         Value::from(opaal_runtime::FiniteFloat::new(7.0).unwrap())
     );
 }
 
 #[test]
-fn current_status_is_dynamic_and_reserved_from_lexical_declaration() {
-    assert_eq!(ok("status"), Value::Null);
-    assert!(matches!(
-        err("let status = 1"),
-        RuntimeErrorKind::Scope(ScopeError::ReservedBinding(name)) if name == "status"
-    ));
-    assert!(matches!(
-        err("status = null"),
-        RuntimeErrorKind::Scope(ScopeError::ImmutableBinding(name)) if name == "status"
-    ));
+fn explicit_builtins_have_distinct_lexical_and_runtime_identity() {
+    assert_eq!(
+        ok("mut status = 1\nstatus += 1\n[status, @status]"),
+        Value::list(vec![int(2), Value::Null])
+    );
+    assert_eq!(
+        ok("def int(value) { 81 }\n[int(3.9), @int(3.9)]"),
+        Value::list(vec![int(81), int(3)])
+    );
+    assert_eq!(ok("let args = ['local']\nargs[0]"), Value::string("local"));
+    for (source, expected) in [
+        ("@unknown", "unknown builtin"),
+        ("@status()", "cannot be called"),
+        ("@int", "requires a direct call"),
+        ("@int[Float](3.9)", "do not accept explicit type arguments"),
+        ("(@int)(3.9)", "requires a direct call"),
+        ("int[Float](3.9)", "remove the type arguments"),
+        ("@args", "invoked script root"),
+        ("status", "former implicit builtin"),
+        ("status += 1", "read-only"),
+        ("let snapshot = {status}", "status: @status"),
+    ] {
+        assert!(
+            matches!(err(source), RuntimeErrorKind::Builtin { message } if message.contains(expected)),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -168,10 +185,6 @@ fn compound_assignment_keeps_shadowing_and_stores_only_successful_results() {
         (
             "let x = 1\nx += 2",
             ScopeError::ImmutableBinding("x".to_owned()),
-        ),
-        (
-            "status += 1",
-            ScopeError::ImmutableBinding("status".to_owned()),
         ),
         ("argv += 1", ScopeError::UnknownBinding("argv".to_owned())),
     ] {

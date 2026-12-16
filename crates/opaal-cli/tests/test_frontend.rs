@@ -145,9 +145,9 @@ fn empty_unknown_and_nonselected_invalid_inventory_refuse() {
 
 #[test]
 fn all_reachable_effects_are_checked_before_first_case() {
-    for effect in ["env('PRIVATE')", "glob('*')", "helper()"] {
+    for effect in ["@env('PRIVATE')", "@glob('*')", "@status", "helper()"] {
         let source = format!(
-            "export {{ test_a, test_z }}\ndef helper() -> Bool {{ let secret = env('PRIVATE')\nreturn true }}\ndef test_a() -> Bool {{ return true }}\ndef test_z() -> Bool {{ {effect}\nreturn true }}\n"
+            "export {{ test_a, test_z }}\ndef helper() -> Bool {{ let secret = @env('PRIVATE')\nreturn true }}\ndef test_a() -> Bool {{ return true }}\ndef test_z() -> Bool {{ {effect}\nreturn true }}\n"
         );
         let (exit, view) = run(&source, false, None, TestLimits::default());
         assert_eq!(exit, 2, "{effect}: {view}");
@@ -161,7 +161,7 @@ fn all_reachable_effects_are_checked_before_first_case() {
 fn discarded_pure_expression_and_local_binding_have_identical_admission() {
     for expression in ["helper()", "let ignored = helper()"] {
         let source = format!(
-            "export {{ test_one }}\ndef unused() -> Bool {{ let secret = env('PRIVATE')\nreturn true }}\ndef helper() -> Bool {{ return true }}\ndef test_one() -> Bool {{ {expression}\nreturn true }}\n"
+            "export {{ test_one }}\ndef unused() -> Bool {{ let secret = @env('PRIVATE')\nreturn true }}\ndef helper() -> Bool {{ return true }}\ndef test_one() -> Bool {{ {expression}\nreturn true }}\n"
         );
         let (exit, view) = run(&source, false, None, TestLimits::default());
         assert_eq!(exit, 0, "{expression}: {view}");
@@ -177,12 +177,12 @@ fn pure_tests_admit_value_initializers_and_check_every_conditional_arm() {
     assert_eq!(view["counts"]["passed"], 1);
 
     for expression in [
-        "if true { 'safe' } else { env('CANARY') }",
+        "if true { 'safe' } else { @env('CANARY') }",
         "if false { helper() } else { 'safe' }",
         "if true || helper() == 'unused' { 'safe' } else { 'other' }",
     ] {
         let source = format!(
-            "export {{ test_one }}\ndef helper() -> String {{ return env('CANARY') }}\ndef test_one() -> Bool {{ let chosen: String = {expression}; return chosen == 'safe' }}\n"
+            "export {{ test_one }}\ndef helper() -> String {{ return @env('CANARY') }}\ndef test_one() -> Bool {{ let chosen: String = {expression}; return chosen == 'safe' }}\n"
         );
         let (exit, view) = run(&source, false, None, TestLimits::default());
         assert_eq!(exit, 2, "{expression}: {view}");
@@ -236,7 +236,7 @@ fn module_and_imported_alias_cases_use_canonical_identity_and_fresh_scopes() {
 
 #[test]
 fn effectful_initializers_refuse_while_list_remains_host_free() {
-    let source = "export { test_one }\nlet secret = env('PRIVATE')\ndef test_one() -> Bool { return true }\n";
+    let source = "export { test_one }\nlet secret = @env('PRIVATE')\ndef test_one() -> Bool { return true }\n";
     assert_eq!(run(source, true, None, TestLimits::default()).0, 0);
     let (exit, view) = run(source, false, None, TestLimits::default());
     assert_eq!(exit, 2);
@@ -478,9 +478,9 @@ fn the_reference_policy_cases_are_proven_pure_and_pass() {
 
 #[test]
 fn pure_callback_arguments_are_analyzed_before_any_case_runs() {
-    for callback in ["{|x| env('PRIVATE')}", "effectful"] {
+    for callback in ["{|x| @env('PRIVATE')}", "effectful"] {
         let source = format!(
-            "import std::list as list\nexport {{ test_a, test_b }}\ndef effectful(x: Int) -> String {{ return env('PRIVATE') }}\ndef test_a() -> Bool {{ return true }}\ndef test_b() -> Bool {{ let values = list::map[Int, String]([1], {callback})\nreturn true }}\n"
+            "import std::list as list\nexport {{ test_a, test_b }}\ndef effectful(x: Int) -> String {{ return @env('PRIVATE') }}\ndef test_a() -> Bool {{ return true }}\ndef test_b() -> Bool {{ let values = list::map[Int, String]([1], {callback})\nreturn true }}\n"
         );
         let (exit, view) = run(&source, false, None, TestLimits::default());
         assert_eq!(exit, 2, "{view}");
@@ -529,11 +529,22 @@ fn an_exported_test_namespace_invalidates_the_entire_inventory() {
 
 #[test]
 fn script_arguments_do_not_enter_pure_test_contexts() {
-    let source =
-        "export { test_one }\ndef test_one() -> Bool { let arguments = args\nreturn true }\n";
-    let (exit, view) = run(source, false, None, TestLimits::default());
-    assert_eq!(exit, 2, "{view}");
-    assert_eq!(view["failure"], "TEST_EFFECT");
+    for read in ["@args", "args"] {
+        let source = format!(
+            "export {{ test_one }}\ndef test_one() -> Bool {{ let arguments = {read}\nreturn true }}\n"
+        );
+        let sources = Sources(BTreeMap::from([(request().source, source.into_bytes())]));
+        let result = run_tests(
+            &request(),
+            &sources,
+            CancellationToken::never(),
+            TestLimits::default(),
+        )
+        .unwrap();
+        let view: Value = serde_json::from_slice(&result.output).unwrap();
+        assert_eq!(result.exit_code, 2, "{view}");
+        assert_eq!(view["failure"], "TEST_SOURCE");
+    }
 }
 
 #[test]
@@ -562,20 +573,20 @@ fn repeated_long_callable_ids_refuse_before_retaining_an_oversized_inventory() {
 fn prefix_inventory_preserves_full_signatures_and_selected_purity_boundaries() {
     let pure = "export {test_*}\ndef test_good() -> Bool { return true }\n";
     let effect = format!(
-        "{pure}def test_effect() -> Bool {{ let value = env('GROUPED_EXPORT_CANARY'); return true }}\n"
+        "{pure}def test_effect() -> Bool {{ let value = @env('GROUPED_EXPORT_CANARY'); return true }}\n"
     );
     for (source, list, case, expected) in [
         (effect.clone(), true, None, None),
         (effect.clone(), false, None, Some("TEST_EFFECT")),
         (effect.clone(), false, Some("test_good"), None),
         (
-            format!("let initial = env('GROUPED_EXPORT_CANARY')\n{effect}"),
+            format!("let initial = @env('GROUPED_EXPORT_CANARY')\n{effect}"),
             true,
             None,
             None,
         ),
         (
-            format!("let initial = env('GROUPED_EXPORT_CANARY')\n{effect}"),
+            format!("let initial = @env('GROUPED_EXPORT_CANARY')\n{effect}"),
             false,
             Some("test_good"),
             Some("TEST_EFFECT"),

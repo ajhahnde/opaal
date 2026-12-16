@@ -119,7 +119,6 @@ module.exports = grammar({
     [$.type_reference],
     [$.indexed_assignment, $._name],
     [$._name, $.command],
-    [$.dynamic_reference, $.command],
     [$._name, $._tuple_head],
     [$._expression_atom, $._tuple_head],
     [$._non_name_atom, $._recovered_group],
@@ -270,17 +269,21 @@ module.exports = grammar({
     identifier: _ => /[a-zA-Z_][a-zA-Z_0-9]*/,
 
     _expression_atom: $ => choice(
-      $._name, $.dynamic_reference, $._non_name_atom,
+      $._name, $._non_name_atom,
       alias($._shorthand_nominal_record, $.nominal_record_expression),
     ),
     _non_name_atom: $ => choice(
       $._literal,
+      $.builtin_reference, $.invalid_builtin_reference,
       $.grouped_expression, $.tuple_expression,
       alias($._recovered_tuple, $.tuple_expression), alias($._recovered_group, $.grouped_expression),
       $.if_expression, $.closure,
       $.list_expression, $.list_comprehension, $.record_expression, $.nominal_record_expression,
     ),
-    dynamic_reference: _ => 'status',
+    builtin_reference: _ => token(/@[a-zA-Z_][a-zA-Z_0-9]*/),
+    // Keep an invalid prefix together during recovery so a valid-looking
+    // fragment cannot be highlighted as a builtin.
+    invalid_builtin_reference: _ => token(prec(-1, /@[^ \t\r\n;|&<>()\[\]{}'"\\,:.!+*/%=\x00-]*/)),
     _expression: $ => choice(
       $._expression_atom, $.binary_expression, $.unary_expression,
       $.call_expression, $.index_expression, $.slice_expression, $.member_expression,
@@ -313,7 +316,7 @@ module.exports = grammar({
         // The opener inspects the attached comma. The grammar still classifies the head token.
         seq(
           alias($._tuple_or_group_open, '('), layout($),
-          choice($.identifier, $.dynamic_reference, $.boolean, $.null, $.if_expression), ',',
+          choice($.identifier, $.boolean, $.null, $.if_expression), ',',
         ),
         seq('(', layout($), $._tuple_head, layout($), ','),
       ), layout($), commaList($, $._continued_expression), ')',
@@ -322,7 +325,7 @@ module.exports = grammar({
     // parenthesis can also close an enclosing group or call.
     _recovered_tuple: $ => seq(
       alias($._tuple_or_group_open, '('), layout($),
-      choice($.identifier, $.dynamic_reference, $.boolean, $.null, $.if_expression),
+      choice($.identifier, $.boolean, $.null, $.if_expression),
       alias($._invalid_tuple_comma, ','), layout($), $._invalid_tuple_item, $._invalid_tuple_end, optional(')'),
     ),
     _recovered_group: $ => seq('(', layout($), choice(
@@ -404,9 +407,8 @@ module.exports = grammar({
     )),
     command: $ => choice(
       prec.dynamic(-1, field('name', alias($.identifier, $.command_name))),
-      // The contextual `status` keyword can also be a command head.
       seq(
-        field('name', choice(alias($.identifier, $.command_name), alias('status', $.command_name))),
+        field('name', alias($.identifier, $.command_name)),
         repeat1($._command_item),
       ),
       seq(field('name', alias($._bare_command_name, $.command_name)), repeat($._command_item)),
@@ -417,7 +419,7 @@ module.exports = grammar({
     // Inside a value chain, an attached `=` can be part of a word's command head.
     _equals_head_command: $ => seq(field('name', alias($._equals_command_name, $.command_name)), repeat($._command_item)),
     _equals_command_name: $ => prec.right(seq(
-      choice($.identifier, alias('status', $.identifier)),
+      $.identifier,
       alias($._equals_head_start, $.bare_word), repeat(choice(
         alias($._equals_head_chunk, $.bare_word),
         alias($._equals_head_operator, $.bare_word),
@@ -434,16 +436,16 @@ module.exports = grammar({
       ),
       optional(commandHeadText),
     )),
-    _bare_command_name: _ => token(/[^a-zA-Z_0-9 \t\r\n;|&<>()\[\]{}'"\\$#+!^\x00-][^ \t\r\n;|&<>()\[\]{}'"\\$\x00]*/),
+    _bare_command_name: _ => token(/[^a-zA-Z_0-9 \t\r\n;|&<>()\[\]{}'"\\$#@+!^\x00-][^ \t\r\n;|&<>()\[\]{}'"\\$\x00]*/),
     _compound_command_name: $ => choice(
       seq(
-        choice($.identifier, alias('status', $.identifier)),
+        $.identifier,
         alias($._attached_comma, $.bare_word), repeat($._word_suffix),
       ),
       prec.right(seq(
         choice(
           seq(
-            choice($.identifier, alias('status', $.identifier)),
+            $.identifier,
             choice(alias($._identifier_head_text, $.bare_word), $._quoted_word_suffix),
           ),
           seq(choice($._bare_command_name, $.bare_escape), $._word_suffix),
@@ -462,7 +464,7 @@ module.exports = grammar({
     _command_item: $ => choice($.command_word, $.redirection, $.command_spread, $.closure),
     command_word: $ => prec.right(seq(
       choice(
-        $.identifier, $.bare_word, $.bare_escape, $.single_quoted_string, $.double_quoted_string,
+        $.identifier, $.bare_word, alias($._at_word, $.bare_word), $.bare_escape, $.single_quoted_string, $.double_quoted_string,
         $.interpolation, $.integer, $.float, alias($._bare_escaped_brace, $.escaped_brace), alias(',', $.bare_word),
         alias($._long_option, $.bare_word),
       ),
@@ -479,6 +481,7 @@ module.exports = grammar({
       alias($._string_interpolation, $.interpolation), $.escaped_brace,
     ),
     bare_word: _ => token(prec(-1, /[^# \t\r\n;|&<>()\[\]{}'"\\$\x00][^ \t\r\n;|&<>()\[\]{}'"\\$\x00]*/)),
+    _at_word: _ => token(/@[^ \t\r\n;|&<>()\[\]{}'"\\\x00]*/),
     _immediate_bare_word: _ => token.immediate(/[^ \t\r\n;|&<>()\[\]{}'"\\$\x00]+/),
     _immediate_single_quoted_string: _ => token.immediate(/'([^'\r\x00]|\r\n)*'/),
     _immediate_bare_escape: _ => token.immediate(/\\[^\r\n$\x00]/),

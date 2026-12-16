@@ -1,5 +1,5 @@
 use crate::classification::classify_opaal_structure;
-use crate::lexer::lex_opaal_with_control;
+use crate::lexer::{is_identifier, lex_opaal_with_control};
 use crate::tuple_depth::{
     BoundedExpression, MAX_COMPREHENSION_DEPTH, MAX_TUPLE_DEPTH, TupleDepthError, check_tuple_depth,
 };
@@ -65,12 +65,35 @@ pub fn parse_opaal_with_control(
 
 #[derive(Default)]
 pub(crate) struct FormatSpans {
+    builtin_atoms: Vec<Span>,
     pub(crate) interpolations: Vec<Span>,
     pub(crate) if_arms: Vec<IfArmSpans>,
     pub(crate) spaced_commas: Vec<Span>,
     pub(crate) comprehension_keywords: Vec<Span>,
     pub(crate) slice_brackets: Vec<(Span, Span, Span)>,
     pub(crate) tuple_trailing_commas: Vec<Span>,
+}
+
+/// Locates builtin expression prefixes in an editor buffer, including a prefix
+/// whose name is incomplete. Literal command words are excluded by the parser.
+#[must_use]
+pub fn builtin_expression_spans(source: &SourceFile) -> Vec<Span> {
+    let tokens = crate::lex_opaal(source);
+    builtin_spans_in_tokens(source, &tokens)
+}
+
+pub(crate) fn builtin_spans_in_tokens(source: &SourceFile, tokens: &[Token]) -> Vec<Span> {
+    if !tokens.iter().any(|token| token.kind() == TokenKind::AtWord) {
+        return Vec::new();
+    }
+    let mut spans = FormatSpans::default();
+    // Let the parser reach expression sites before missing closing delimiters
+    // are reported. This uses the same bounds as a source parse.
+    let mut parser = Parser::new(source, tokens.to_vec(), &|| false, Some(&mut spans));
+    let _ = parser
+        .index_delimiters()
+        .and_then(|()| parser.parse_script());
+    spans.builtin_atoms
 }
 
 pub(crate) struct IfArmSpans {
@@ -3210,9 +3233,11 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         if self.slice_separators[self.position] != 0 {
             self.active_bounded_expression = Some(BoundedExpression::Slice);
         }
+        let builtin_call = matches!(target.kind(), ExpressionKind::Builtin(_))
+            && self.bracket_is_followed_by_call();
         let open = self.take().expect("subscript opener is current").span();
         self.continuation_depth += 1;
-        let result = self.parse_read_subscript_contents(target, open);
+        let result = self.parse_read_subscript_contents(target, open, builtin_call);
         self.continuation_depth -= 1;
         self.active_bounded_expression = previous;
         result
@@ -3222,10 +3247,17 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
         &mut self,
         target: Expression,
         open: Span,
+        builtin_call: bool,
     ) -> ParseResult<Expression> {
         self.skip_layout();
         let start = self.parse_expression()?;
         self.skip_layout();
+        if builtin_call && self.current_kind() == Some(TokenKind::Operator(Operator::Comma)) {
+            return Err(self.invalid_at(
+                target.span(),
+                "builtin calls do not accept explicit type arguments",
+            ));
+        }
         let bounds = if let Some(separator) = self.take_operator(Operator::Colon) {
             self.skip_layout();
             let end = self.parse_expression()?;
@@ -3309,6 +3341,9 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
     }
 
     fn after_primary(&mut self) -> ParseResult<Option<usize>> {
+        if self.current_kind() == Some(TokenKind::AtWord) {
+            return Ok(self.postfix_layout_end(self.position + 1));
+        }
         if !self.at_keyword(Keyword::If) {
             return Ok(self.after_payload(self.position));
         }
@@ -3402,8 +3437,34 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                 let name = self.parse_name_reference()?;
                 Ok(Expression::new(ExpressionKind::Name(name), name.span))
             }
+            TokenKind::AtWord => self.parse_builtin(),
             _ => Err(self.invalid_here("expected an expression")),
         }
+    }
+
+    fn parse_builtin(&mut self) -> ParseResult<Expression> {
+        let token = self.take().expect("prefixed word is current");
+        let span = token.span();
+        if let Some(spans) = &mut self.format_spans {
+            spans.builtin_atoms.push(span);
+        }
+        let prefix = self.span(span.start(), span.start() + 1);
+        let name_span = self.span(prefix.end(), span.end());
+        let name = self
+            .source
+            .slice(name_span)
+            .expect("builtin name span comes from a lexer token");
+        if name.is_empty() && self.next_non_layout_position(self.position).is_none() {
+            self.check_cancelled()?;
+            return Err(self.incomplete_at(IncompleteReason::Expression, prefix));
+        }
+        if !is_identifier(name) {
+            return Err(self.invalid_at(prefix, "`@` must be followed by a builtin name"));
+        }
+        Ok(Expression::new(
+            ExpressionKind::Builtin(Identifier::new(name_span)),
+            span,
+        ))
     }
 
     fn parse_literal(&mut self, expression: bool) -> ParseResult<Literal> {
@@ -3918,7 +3979,8 @@ impl<'source, 'control, 'metadata> Parser<'source, 'control, 'metadata> {
                         .is_some_and(|token| token.kind() == TokenKind::Operator(Operator::Colon)))
             }
             Some(
-                TokenKind::Number(_)
+                TokenKind::AtWord
+                | TokenKind::Number(_)
                 | TokenKind::SingleQuoted
                 | TokenKind::DoubleQuoteStart
                 | TokenKind::Keyword(Keyword::Null | Keyword::True | Keyword::False | Keyword::If)
@@ -4453,6 +4515,7 @@ fn is_bare_word_token(kind: TokenKind) -> bool {
             | TokenKind::Keyword(_)
             | TokenKind::Number(_)
             | TokenKind::WordText
+            | TokenKind::AtWord
             | TokenKind::Operator(
                 Operator::Assign
                     | Operator::AddAssign

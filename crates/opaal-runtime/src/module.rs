@@ -38,7 +38,7 @@ use crate::command::{
     CommandClassification, CommandLifecycle, CommandOutput, CommandRegistry, CommandSignature,
 };
 use crate::documentation::Documentation;
-use crate::intrinsic::{DynamicBinding, ExpressionIntrinsic};
+use crate::intrinsic::{Builtin, ExpressionIntrinsic};
 use crate::operation::{
     OperationDescriptor, OperationInputType, StandardOperation, standard_operation,
     standard_operations,
@@ -1288,15 +1288,6 @@ impl ModuleAliasRegistry {
                         .slice(member.local.span())
                         .unwrap()
                         .to_owned();
-                    if DynamicBinding::lookup(&name).is_some() {
-                        errors.push(ModuleAliasError::Conflict {
-                            module: entry.module().clone(),
-                            name,
-                            first_span: member.local.span(),
-                            duplicate_span: member.local.span(),
-                        });
-                        continue;
-                    }
                     registry.retain_selection(
                         entry.module().clone(),
                         ModuleSelection {
@@ -1740,6 +1731,8 @@ impl ModuleNameRegistry {
         graph: &ModuleGraph,
         sources: &ModuleSourceRegistry,
         aliases: &ModuleAliasRegistry,
+        root_arguments: bool,
+        commands: &CommandRegistry,
         control: &AnalysisControl,
     ) -> Result<Self, Vec<ModuleNameError>> {
         let mut registry = Self::default();
@@ -1758,14 +1751,6 @@ impl ModuleNameRegistry {
                         .slice(identifier.span())
                         .expect("parsed identifiers belong to their module source")
                         .to_owned();
-                    if DynamicBinding::lookup(&name).is_some() {
-                        errors.push(ModuleNameError::ReservedBinding {
-                            module: entry.module().clone(),
-                            name,
-                            declaration_span: identifier.span(),
-                        });
-                        continue;
-                    }
                     names.locals.entry(name).or_insert(identifier.span());
                 }
             }
@@ -1855,7 +1840,7 @@ impl ModuleNameRegistry {
                 entry.module() == graph.root(),
                 control,
             )
-            .resolve();
+            .resolve_program(root_arguments, commands);
             errors.append(&mut reference_errors);
             let names = registry
                 .by_module
@@ -3449,6 +3434,7 @@ impl<'a> CallableReadCollector<'a> {
         }
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
+            ExpressionKind::Builtin(_) => {}
             ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => {
                 self.reads.push(CallableRead {
                     span: expression.span(),
@@ -5050,18 +5036,16 @@ impl RuntimeBindingTypes {
                 }
                 let name = source.slice(member.local.span()).unwrap().to_owned();
                 let first = occupied.insert(name.clone(), member.local.span());
-                if first.is_some() || DynamicBinding::lookup(&name).is_some() {
+                if let Some(first) = first {
                     let diagnostic = Diagnostic::new(
                         Severity::Error,
                         "MOD011",
                         format!("imported name `{name}` conflicts"),
                     )
                     .with_primary(member.local.span(), "this name is already bound");
-                    return Err(if let Some(first) = first {
+                    return Err(
                         diagnostic.with_secondary(first, "the first binding was declared here")
-                    } else {
-                        diagnostic
-                    });
+                    );
                 }
                 aliases.retain_selection(
                     entry.module().clone(),
@@ -6167,7 +6151,7 @@ impl<'a> TypeCollector<'a> {
         }
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
-            ExpressionKind::Name(_) => Ok(()),
+            ExpressionKind::Name(_) | ExpressionKind::Builtin(_) => Ok(()),
             ExpressionKind::Qualified(name) => {
                 self.record_nominal_reference(name, true);
                 Ok(())
@@ -7618,6 +7602,9 @@ impl<'a> SignatureValidator<'a> {
                 Some(reference) => self.reference_type(reference.target()),
                 None => self.outer_value_type(expression),
             }),
+            ExpressionKind::Builtin(_) => {
+                Ok(Builtin::at(self.entry.source(), expression).and_then(Builtin::value_type))
+            }
             ExpressionKind::Qualified(name) => Ok(self.qualified_value_type(name, expected)),
             ExpressionKind::Tuple(tuple) => {
                 self.tuple_literal_type(&tuple.elements, expected, expected_span, false)
@@ -9002,6 +8989,20 @@ impl<'a> SignatureValidator<'a> {
         if self.control.is_cancelled() {
             return Ok(None);
         }
+        if let Some(Builtin::Intrinsic(intrinsic)) = Builtin::at(self.entry.source(), &call.callee)
+        {
+            let argument_types = call
+                .arguments
+                .iter()
+                .map(|argument| self.expression(argument))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Some(self.validate_intrinsic_call(
+                intrinsic,
+                call_span,
+                call,
+                &argument_types,
+            )));
+        }
         let simple_callee = matches!(
             call.callee.kind(),
             ExpressionKind::Name(_) | ExpressionKind::Qualified(_)
@@ -9081,17 +9082,6 @@ impl<'a> SignatureValidator<'a> {
                 .then(|| crate::eval::retained_function_signature(value))
                 .flatten()
                 .filter(|(_, signature)| signature.name() == name)
-            } else if let Some(intrinsic) = ExpressionIntrinsic::lookup(name) {
-                let mut argument_types = Vec::with_capacity(call.arguments.len());
-                for argument in &call.arguments {
-                    argument_types.push(self.expression(argument)?);
-                }
-                return Ok(Some(self.validate_intrinsic_call(
-                    intrinsic,
-                    call_span,
-                    call,
-                    &argument_types,
-                )));
             } else {
                 None
             }
@@ -10518,7 +10508,7 @@ impl<'a> SignatureValidator<'a> {
                 .borrow_mut()
                 .push(ModuleTypeError::IntrinsicCallArity {
                     module: self.entry.module().clone(),
-                    name: intrinsic.name(),
+                    name: Builtin::Intrinsic(intrinsic).spelling(),
                     call_span,
                     expected: intrinsic.arity(),
                     actual: call.arguments.len(),
@@ -10533,7 +10523,7 @@ impl<'a> SignatureValidator<'a> {
                 .borrow_mut()
                 .push(ModuleTypeError::IntrinsicArgumentMismatch {
                     module: self.entry.module().clone(),
-                    name: intrinsic.name(),
+                    name: Builtin::Intrinsic(intrinsic).spelling(),
                     argument_span: call.arguments[0].span(),
                     expected: intrinsic.parameter_type_label(),
                     actual: actual.clone(),
@@ -10625,6 +10615,9 @@ struct ReferenceResolver<'a> {
     control: &'a AnalysisControl,
     outer_scope: Option<&'a crate::ScopeStack>,
     conditional_error: Option<Diagnostic>,
+    is_root: bool,
+    script_arguments: bool,
+    commands: Option<&'a CommandRegistry>,
 }
 
 struct ReferenceScope {
@@ -10649,57 +10642,11 @@ impl<'a> ReferenceResolver<'a> {
         control: &'a AnalysisControl,
     ) -> Self {
         let source_span = entry.script().span();
-        let mut scopes = Vec::with_capacity(usize::from(is_root) + 2);
-        let mut visible = Vec::new();
-        let dynamic_target = ModuleReferenceTarget::DynamicStatus;
-        scopes.push(ReferenceScope {
-            bindings: BTreeMap::from([(
-                DynamicBinding::CurrentStatus.name().to_owned(),
-                Some(ReferenceBinding {
-                    target: dynamic_target.clone(),
-                    mutable: false,
-                    callable_depth: 0,
-                }),
-            )]),
-            span: source_span,
-            alternate_span: None,
-        });
-        visible.push(ModuleVisibleBinding {
-            name: DynamicBinding::CurrentStatus.name().to_owned(),
-            target: dynamic_target,
-            scope_span: source_span,
-            alternate_span: None,
-            visible_from: source_span.start(),
-            depth: 0,
-        });
-        if is_root {
-            let target = ModuleReferenceTarget::ScriptArguments;
-            scopes.push(ReferenceScope {
-                bindings: BTreeMap::from([(
-                    "args".to_owned(),
-                    Some(ReferenceBinding {
-                        target: target.clone(),
-                        mutable: false,
-                        callable_depth: 0,
-                    }),
-                )]),
-                span: source_span,
-                alternate_span: None,
-            });
-            visible.push(ModuleVisibleBinding {
-                name: "args".to_owned(),
-                target,
-                scope_span: source_span,
-                alternate_span: None,
-                visible_from: source_span.start(),
-                depth: scopes.len().saturating_sub(1),
-            });
-        }
-        scopes.push(ReferenceScope {
+        let scopes = vec![ReferenceScope {
             bindings: BTreeMap::new(),
             span: source_span,
             alternate_span: None,
-        });
+        }];
         Self {
             entry,
             registry,
@@ -10707,23 +10654,30 @@ impl<'a> ReferenceResolver<'a> {
             scopes,
             callable_depth: 0,
             references: Vec::new(),
-            visible,
+            visible: Vec::new(),
             reassigned: BTreeSet::new(),
             errors: Vec::new(),
             control,
             outer_scope: None,
             conditional_error: None,
+            is_root,
+            script_arguments: false,
+            commands: None,
         }
     }
 
-    fn resolve(
+    fn resolve_program(
         mut self,
+        root_arguments: bool,
+        commands: &'a CommandRegistry,
     ) -> (
         Vec<ModuleNameReference>,
         Vec<ModuleVisibleBinding>,
         BTreeSet<usize>,
         Vec<ModuleNameError>,
     ) {
+        self.script_arguments = self.is_root && root_arguments;
+        self.commands = Some(commands);
         self.statements(self.entry.script().statements())
             .expect("accumulating name traversal does not fail fast");
         (self.references, self.visible, self.reassigned, self.errors)
@@ -11043,7 +10997,16 @@ impl<'a> ReferenceResolver<'a> {
                         && command.items.is_empty()
                         && let [part] = command.head.word().parts()
                         && matches!(part.kind(), WordPartKind::Bare)
-                        && self.visible_target(self.text(part.span())).is_some()
+                        && {
+                            let name = self.text(part.span());
+                            self.visible_target(name).is_some()
+                                || (self.commands.is_some_and(|commands| {
+                                    matches!(
+                                        commands.classify(name),
+                                        CommandClassification::Unknown
+                                    )
+                                }) && Builtin::legacy_value(name, self.is_root).is_some())
+                        }
                     {
                         self.variable(part.span(), command.head.span())?;
                     } else {
@@ -11060,6 +11023,17 @@ impl<'a> ReferenceResolver<'a> {
                         }
                     }
                 }
+                StageKind::Expression(expression)
+                    if let Some(message) =
+                        Builtin::unknown_stage_message(self.entry.source(), expression) =>
+                {
+                    self.errors.push(ModuleNameError::Builtin {
+                        module: self.entry.module().clone(),
+                        reference_span: expression.span(),
+                        message,
+                        type_arguments: None,
+                    });
+                }
                 StageKind::Expression(expression) => self.expression(expression)?,
             }
         }
@@ -11073,6 +11047,10 @@ impl<'a> ReferenceResolver<'a> {
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
             ExpressionKind::Name(reference) => self.variable(reference.name.span(), reference.span),
+            ExpressionKind::Builtin(_) => {
+                self.builtin(expression, false);
+                Ok(())
+            }
             ExpressionKind::Qualified(name) => self.qualified(name),
             ExpressionKind::Tuple(tuple) => {
                 for element in &tuple.elements {
@@ -11114,16 +11092,22 @@ impl<'a> ReferenceResolver<'a> {
             }
             ExpressionKind::Record(entries) => {
                 for entry in entries {
-                    if let RecordKey::DoubleQuoted(part) = &entry.key {
-                        self.word_part(part)?;
+                    match &entry.key {
+                        RecordKey::Identifier(key) => {
+                            self.record_field_value(key.span(), &entry.value)?
+                        }
+                        RecordKey::DoubleQuoted(part) => {
+                            self.word_part(part)?;
+                            self.expression(&entry.value)?;
+                        }
+                        RecordKey::SingleQuoted(_) => self.expression(&entry.value)?,
                     }
-                    self.expression(&entry.value)?;
                 }
                 Ok(())
             }
             ExpressionKind::NominalRecord(record) => {
                 for field in &record.fields {
-                    self.expression(&field.value)?;
+                    self.record_field_value(field.name.span(), &field.value)?;
                 }
                 Ok(())
             }
@@ -11145,15 +11129,46 @@ impl<'a> ReferenceResolver<'a> {
                 Ok(())
             }
             ExpressionKind::Call(call) => {
-                if let ExpressionKind::Name(reference) = call.callee.kind() {
-                    let name = self.text(reference.name.span());
-                    if ExpressionIntrinsic::lookup(name).is_none()
-                        || self.visible_target(name).is_some()
-                    {
-                        self.variable(reference.name.span(), call.callee.span())?;
+                match (
+                    Builtin::intrinsic_type_arguments(self.entry.source(), call),
+                    call.callee.kind(),
+                ) {
+                    (Some(reference_span), _) => self.errors.push(ModuleNameError::Builtin {
+                        module: self.entry.module().clone(),
+                        reference_span,
+                        message: Builtin::TYPE_ARGUMENT_ERROR.to_owned(),
+                        type_arguments: None,
+                    }),
+                    (None, ExpressionKind::Builtin(_)) => self.builtin(&call.callee, true),
+                    (None, ExpressionKind::Name(reference)) => {
+                        let name = self.text(reference.name.span());
+                        if self.visible_target(name).is_none()
+                            && !self
+                                .outer_scope
+                                .is_some_and(|scope| scope.get(name).is_some())
+                            && let Some(intrinsic) = ExpressionIntrinsic::lookup(name)
+                        {
+                            let type_arguments = call
+                                .type_arguments
+                                .first()
+                                .zip(call.type_arguments.last())
+                                .map(|(first, last)| {
+                                    self.entry
+                                        .source()
+                                        .span(first.span.start()..last.span.end())
+                                        .expect("type arguments have valid source spans")
+                                });
+                            self.legacy_builtin(
+                                Builtin::Intrinsic(intrinsic),
+                                reference.name.span(),
+                                type_arguments,
+                                false,
+                            );
+                        } else {
+                            self.variable(reference.name.span(), call.callee.span())?;
+                        }
                     }
-                } else {
-                    self.expression(&call.callee)?;
+                    _ => self.expression(&call.callee)?,
                 }
                 for argument in &call.arguments {
                     self.expression(argument)?;
@@ -11252,12 +11267,25 @@ impl<'a> ReferenceResolver<'a> {
         name_span: Span,
         reference_span: Span,
     ) -> Result<(), Box<ModuleNameError>> {
+        self.variable_read(name_span, reference_span, false)
+    }
+
+    fn variable_read(
+        &mut self,
+        name_span: Span,
+        reference_span: Span,
+        shorthand: bool,
+    ) -> Result<(), Box<ModuleNameError>> {
         let name = self.text(name_span).to_owned();
         let Some(target) = self.visible_target(&name) else {
             if self
                 .outer_scope
                 .is_some_and(|scope| scope.get(&name).is_some())
             {
+                return Ok(());
+            }
+            if let Some(builtin) = Builtin::legacy_value(&name, self.is_root) {
+                self.legacy_builtin(builtin, name_span, None, shorthand);
                 return Ok(());
             }
             self.errors.push(ModuleNameError::UnknownReference {
@@ -11276,6 +11304,57 @@ impl<'a> ReferenceResolver<'a> {
             target: binding.target,
         });
         Ok(())
+    }
+
+    fn builtin(&mut self, expression: &Expression, called: bool) {
+        if let Err(message) = Builtin::resolve_use(
+            self.entry.source(),
+            expression,
+            called,
+            self.script_arguments,
+        ) {
+            self.errors.push(ModuleNameError::Builtin {
+                module: self.entry.module().clone(),
+                reference_span: expression.span(),
+                message,
+                type_arguments: None,
+            });
+        }
+    }
+
+    fn legacy_builtin(
+        &mut self,
+        builtin: Builtin,
+        reference_span: Span,
+        type_arguments: Option<Span>,
+        shorthand: bool,
+    ) {
+        let message = if builtin == Builtin::Args && !self.script_arguments {
+            "script arguments are unavailable here. Use typed inputs for project tasks".to_owned()
+        } else {
+            builtin.legacy_message(
+                self.text(reference_span),
+                type_arguments.is_some(),
+                shorthand,
+            )
+        };
+        self.errors.push(ModuleNameError::Builtin {
+            module: self.entry.module().clone(),
+            reference_span,
+            message,
+            type_arguments,
+        });
+    }
+
+    fn record_field_value(
+        &mut self,
+        field: Span,
+        value: &Expression,
+    ) -> Result<(), Box<ModuleNameError>> {
+        if field == value.span() && matches!(value.kind(), ExpressionKind::Name(_)) {
+            return self.variable_read(field, field, true);
+        }
+        self.expression(value)
     }
 
     fn qualified(
@@ -11327,6 +11406,15 @@ impl<'a> ReferenceResolver<'a> {
     ) -> Result<(), Box<ModuleNameError>> {
         let name = self.text(name_span).to_owned();
         let Some(binding) = self.visible_target(&name) else {
+            if let Some(builtin) = Builtin::legacy_value(&name, self.is_root) {
+                self.errors.push(ModuleNameError::Builtin {
+                    module: self.entry.module().clone(),
+                    reference_span: name_span,
+                    message: builtin.legacy_assignment_message(),
+                    type_arguments: None,
+                });
+                return Ok(());
+            }
             self.errors.push(ModuleNameError::UnknownReference {
                 module: self.entry.module().clone(),
                 name,
@@ -11400,14 +11488,6 @@ impl<'a> ReferenceResolver<'a> {
 
     fn ensure_available(&mut self, declaration_span: Span) -> bool {
         let name = self.text(declaration_span).to_owned();
-        if DynamicBinding::lookup(&name).is_some() {
-            self.errors.push(ModuleNameError::ReservedBinding {
-                module: self.entry.module().clone(),
-                name,
-                declaration_span,
-            });
-            return false;
-        }
         let scope = self
             .scopes
             .last()
@@ -11967,17 +12047,12 @@ impl<'a> StaticEffectAnalyzer<'a> {
             && let StageKind::Command(command) = stage.kind()
             && command.head.kind() == CommandHeadKind::Bare
             && command.items.is_empty()
-            && let Some(reference) = self
+            && self
                 .semantics
                 .names
                 .reference(&self.module, command.head.span())
+                .is_some()
         {
-            if matches!(reference.target(), ModuleReferenceTarget::DynamicStatus) {
-                self.summary.push(ModuleEffect::Status, command.head.span());
-            } else if matches!(reference.target(), ModuleReferenceTarget::ScriptArguments) {
-                self.summary
-                    .push(ModuleEffect::OpaqueExternal, command.head.span());
-            }
             return;
         }
         if self.pure_operation_pipeline(pipeline)
@@ -12171,31 +12246,15 @@ impl<'a> StaticEffectAnalyzer<'a> {
         }
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
-            ExpressionKind::Name(_) => {
-                if (self.function_body || self.internal_value)
-                    && self
-                        .semantics
-                        .names
-                        .reference(&self.module, expression.span())
-                        .is_some_and(|reference| {
-                            matches!(reference.target(), ModuleReferenceTarget::ScriptArguments)
-                        })
-                {
+            ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => {}
+            ExpressionKind::Builtin(_) => match Builtin::at(&self.source, expression) {
+                Some(Builtin::Status) => self.summary.push(ModuleEffect::Status, expression.span()),
+                Some(Builtin::Args) if self.function_body || self.internal_value => {
                     self.summary
                         .push(ModuleEffect::OpaqueExternal, expression.span());
                 }
-                if self
-                    .semantics
-                    .names
-                    .reference(&self.module, expression.span())
-                    .is_some_and(|reference| {
-                        matches!(reference.target(), ModuleReferenceTarget::DynamicStatus)
-                    })
-                {
-                    self.summary.push(ModuleEffect::Status, expression.span());
-                }
-            }
-            ExpressionKind::Qualified(_) => {}
+                _ => {}
+            },
             ExpressionKind::Tuple(tuple) => {
                 for element in &tuple.elements {
                     self.expression(element);
@@ -12314,13 +12373,7 @@ impl<'a> StaticEffectAnalyzer<'a> {
             return;
         }
         let Some(reference) = self.semantics.names.reference(&self.module, callee.span()) else {
-            if let ExpressionKind::Name(reference) = callee.kind()
-                && let Some(intrinsic) = self
-                    .source
-                    .slice(reference.name.span())
-                    .ok()
-                    .and_then(ExpressionIntrinsic::lookup)
-            {
+            if let Some(Builtin::Intrinsic(intrinsic)) = Builtin::at(&self.source, callee) {
                 match intrinsic {
                     ExpressionIntrinsic::Env => {
                         self.summary.push(ModuleEffect::ChildEnvironment, call_span);
@@ -12445,6 +12498,7 @@ impl<'a> StaticEffectAnalyzer<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModuleProgram {
     graph: ModuleGraph,
+    root_arguments: bool,
     sources: ModuleSourceRegistry,
     aliases: ModuleAliasRegistry,
     names: ModuleNameRegistry,
@@ -13037,7 +13091,8 @@ impl<'a> StaticPipelineAnalyzer<'a> {
         }
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
-            ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => {}
+            ExpressionKind::Name(_) | ExpressionKind::Builtin(_) | ExpressionKind::Qualified(_) => {
+            }
             ExpressionKind::Tuple(tuple) => {
                 for element in &tuple.elements {
                     self.expression(element);
@@ -13392,6 +13447,10 @@ impl std::error::Error for ModuleProgramLoadError {
 }
 
 impl ModuleProgram {
+    pub(crate) fn has_script_arguments(&self, module: &ModuleId) -> bool {
+        self.root_arguments && self.graph.root() == module
+    }
+
     /// Resolve an exported function or immutable function alias to its declaration.
     #[must_use]
     pub fn exported_function(&self, name: &str) -> Option<(ModuleId, &FunctionSignature)> {
@@ -13627,6 +13686,7 @@ pub struct ModuleProgramLoader<'a> {
     resolver: ModuleResolver<'a>,
     source_loader: &'a dyn ModuleSourceLoader,
     allow_project: bool,
+    root_arguments: bool,
     source_ids: BTreeMap<ModuleId, SourceId>,
     source_id_start: u32,
 }
@@ -13659,6 +13719,7 @@ impl<'a> ModuleProgramLoader<'a> {
             resolver: ModuleResolver::new(canonicalizer),
             source_loader,
             allow_project: false,
+            root_arguments: true,
             source_ids: BTreeMap::new(),
             source_id_start: 0,
         }
@@ -13674,9 +13735,17 @@ impl<'a> ModuleProgramLoader<'a> {
             resolver: ModuleResolver::new(canonicalizer),
             source_loader,
             allow_project: true,
+            root_arguments: false,
             source_ids: BTreeMap::new(),
             source_id_start: 0,
         }
+    }
+
+    /// Selects a source route without invocation arguments, such as a policy test.
+    #[must_use]
+    pub fn without_script_arguments(mut self) -> Self {
+        self.root_arguments = false;
+        self
     }
 
     pub(crate) fn with_source_ids(
@@ -14003,7 +14072,22 @@ impl<'a> ModuleProgramLoader<'a> {
                 usage: control.usage(),
             }));
         }
-        let names_result = ModuleNameRegistry::analyze(&graph, &sources, &aliases, &control);
+        let default_commands;
+        let name_commands = match commands {
+            Some(commands) => commands,
+            None => {
+                default_commands = standard_registry();
+                &default_commands
+            }
+        };
+        let names_result = ModuleNameRegistry::analyze(
+            &graph,
+            &sources,
+            &aliases,
+            self.root_arguments,
+            name_commands,
+            &control,
+        );
         if control.is_cancelled() {
             return Self::stopped_outcome(&control);
         }
@@ -14126,13 +14210,12 @@ impl<'a> ModuleProgramLoader<'a> {
                 usage: control.usage(),
             }));
         }
-        let effect_commands = commands.cloned().unwrap_or_else(standard_registry);
         let effects = ModuleEffectRegistry::analyze(
             &graph,
             &sources,
             &aliases,
             &names,
-            &effect_commands,
+            name_commands,
             &control,
         );
         if control.is_cancelled() {
@@ -14143,6 +14226,7 @@ impl<'a> ModuleProgramLoader<'a> {
             issues: pipeline_issues,
             program: Some(ModuleProgram {
                 graph,
+                root_arguments: self.root_arguments,
                 sources,
                 aliases,
                 names,
@@ -14242,10 +14326,15 @@ impl<'a> ModuleProgramLoader<'a> {
             ControlledParseOutcome::Cancelled => return,
             ControlledParseOutcome::Parsed(ParseOutcome::Complete(script)) => script,
             ControlledParseOutcome::Parsed(ParseOutcome::Incomplete(incomplete)) => {
+                let reason = if source.slice(incomplete.span()) == Ok("@") {
+                    "an `@` prefix requires a builtin name"
+                } else {
+                    incomplete.reason()
+                };
                 let diagnostic = Diagnostic::new(
                     Severity::Error,
                     "SYN002",
-                    format!("incomplete input: {}", incomplete.reason()),
+                    format!("incomplete input: {reason}"),
                 )
                 .with_primary(
                     incomplete.span(),
@@ -14965,7 +15054,9 @@ impl SyntaxMetrics {
                 self.expression(&binary.right);
                 1
             }
-            ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => 1,
+            ExpressionKind::Name(_) | ExpressionKind::Builtin(_) | ExpressionKind::Qualified(_) => {
+                1
+            }
         }
     }
 
@@ -15158,6 +15249,13 @@ impl std::error::Error for ModuleAliasError {}
 /// A failure while building explicit module export and lexical-name tables.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModuleNameError {
+    /// A prefixed reference or former implicit builtin spelling failed admission.
+    Builtin {
+        module: ModuleId,
+        reference_span: Span,
+        message: String,
+        type_arguments: Option<Span>,
+    },
     /// A lexical declaration attempts to occupy a reserved dynamic name.
     ReservedBinding {
         module: ModuleId,
@@ -15217,7 +15315,8 @@ impl ModuleNameError {
     #[must_use]
     pub const fn module(&self) -> &ModuleId {
         match self {
-            Self::ReservedBinding { module, .. }
+            Self::Builtin { module, .. }
+            | Self::ReservedBinding { module, .. }
             | Self::UnknownExport { module, .. }
             | Self::UnmatchedExportPrefix { module, .. }
             | Self::DuplicateExport { module, .. }
@@ -15232,6 +15331,19 @@ impl ModuleNameError {
     #[must_use]
     pub fn diagnostic(&self) -> Diagnostic {
         match self {
+            Self::Builtin {
+                reference_span,
+                message,
+                type_arguments,
+                ..
+            } => {
+                let diagnostic = Diagnostic::new(Severity::Error, "MOD027", message)
+                    .with_primary(*reference_span, message);
+                match type_arguments {
+                    Some(span) => diagnostic.with_secondary(*span, "remove these type arguments"),
+                    None => diagnostic,
+                }
+            }
             Self::ReservedBinding {
                 declaration_span,
                 name,
@@ -15309,6 +15421,7 @@ impl ModuleNameError {
 impl fmt::Display for ModuleNameError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Builtin { message, .. } => formatter.write_str(message),
             Self::ReservedBinding { module, name, .. } => write!(
                 formatter,
                 "module `{}` cannot declare reserved binding `{name}`",

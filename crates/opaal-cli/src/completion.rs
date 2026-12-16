@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use opaal_runtime::command::{CommandClassification, CommandRegistry};
 use opaal_runtime::glob::glob_pattern_matches;
-use opaal_runtime::intrinsic::{DynamicBinding, ExpressionIntrinsic};
+use opaal_runtime::intrinsic::Builtin;
 use opaal_runtime::{Environment, ScopeStack};
 use opaal_syntax::{
     CompletionContext, CompletionTarget, ParseOutcome, PathCompletionStyle, SourceFile, SourceId,
@@ -147,16 +147,10 @@ impl CompletionCatalog {
                 functions.insert(name.to_owned());
             }
         }
-        variables.extend(
-            DynamicBinding::ALL
-                .into_iter()
-                .map(DynamicBinding::name)
-                .map(str::to_owned),
-        );
-        let intrinsics = ExpressionIntrinsic::ALL
+        let intrinsics = Builtin::ALL
             .into_iter()
-            .map(ExpressionIntrinsic::name)
-            .filter(|name| !variables.contains(*name))
+            .filter(|builtin| *builtin != Builtin::Args)
+            .map(Builtin::spelling)
             .map(str::to_owned)
             .collect();
         Self {
@@ -478,14 +472,15 @@ impl CompletionEngine {
             return Vec::new();
         }
 
-        let source_file = SourceFile::new(SourceId::new(0), "<interactive>", source);
-        let parsed = parse_opaal(&source_file);
-        if matches!(parsed, ParseOutcome::Invalid(_)) {
-            return Vec::new();
-        }
         let Some(target) = completion_target(source, cursor) else {
             return Vec::new();
         };
+        if !target.is_builtin_prefix() {
+            let source_file = SourceFile::new(SourceId::new(0), "<interactive>", source);
+            if matches!(parse_opaal(&source_file), ParseOutcome::Invalid(_)) {
+                return Vec::new();
+            }
+        }
         self.candidates(&target)
     }
 
@@ -553,12 +548,14 @@ impl CompletionEngine {
                     target.prefix(),
                     false,
                 );
-                add(
-                    &self.catalog.intrinsics,
-                    CompletionKind::Intrinsic,
-                    target.prefix(),
-                    false,
-                );
+                if target.is_builtin_prefix() {
+                    add(
+                        &self.catalog.intrinsics,
+                        CompletionKind::Intrinsic,
+                        target.prefix(),
+                        false,
+                    );
+                }
                 add(
                     &self.catalog.operations,
                     CompletionKind::Operation,

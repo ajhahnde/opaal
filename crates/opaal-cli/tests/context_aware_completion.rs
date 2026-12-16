@@ -116,7 +116,38 @@ fn name_completion_uses_visible_scope_and_replaces_the_interpolation_name() {
             && !completion.append_whitespace()
     }));
     assert!(engine.complete(source, 6).is_empty());
-    assert_eq!(engine.complete("^echo {sta}", 10)[0].value(), "status");
+    assert!(engine.complete("^echo {sta}", 10).is_empty());
+    for (source, cursor, replacement) in [
+        ("@", 1, 0..1),
+        ("^echo {@}", 8, 7..8),
+        ("^echo {@staZZ}", 11, 7..13),
+        ("let n=@staZZ.code", 10, 6..12),
+    ] {
+        let results = engine.complete(source, cursor);
+        assert!(
+            results
+                .iter()
+                .any(|entry| entry.value() == "@status" && entry.replacement() == replacement),
+            "{source}: {results:?}"
+        );
+        assert!(results.iter().all(|entry| entry.value() != "@args"));
+    }
+    for (source, cursor) in [
+        ("^echo @sta", 10),
+        ("^@sta", 5),
+        ("let @sta", 8),
+        ("^echo > @sta", 12),
+        ("'@sta'", 6),
+        ("^echo @sta(3)", 10),
+    ] {
+        assert!(
+            !engine
+                .complete(source, cursor)
+                .iter()
+                .any(|entry| entry.value() == "@status"),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -134,9 +165,9 @@ fn removed_dollar_syntax_has_no_compatibility_completion() {
 }
 
 #[test]
-fn expression_completion_uses_intrinsics_and_respects_lexical_shadowing() {
+fn expression_completion_distinguishes_prefixed_and_lexical_names() {
     let registry = CommandRegistry::new();
-    let source = "let value = fl(3.9)";
+    let source = "let value = @fl(3.9)";
     let cursor = source.find('(').unwrap();
     let intrinsic = CompletionEngine::new(CompletionCatalog::from_runtime(
         &registry,
@@ -148,35 +179,39 @@ fn expression_completion_uses_intrinsics_and_respects_lexical_shadowing() {
             .iter()
             .map(|completion| (completion.value(), completion.kind()))
             .collect::<Vec<_>>(),
-        [("float", CompletionKind::Intrinsic)]
+        [("@float", CompletionKind::Intrinsic)]
     );
-    assert_eq!(intrinsic[0].replacement(), 12..14);
+    assert_eq!(intrinsic[0].replacement(), 12..15);
     assert!(!intrinsic[0].append_whitespace());
 
-    let env_source = "let home = en('HOME')";
+    let env_source = "let home = @en('HOME')";
     let env_cursor = env_source.find('(').unwrap();
     let env = CompletionEngine::new(CompletionCatalog::from_runtime(
         &registry,
         &ScopeStack::new(),
     ))
     .complete(env_source, env_cursor);
-    assert_eq!(env[0].value(), "env");
+    assert_eq!(env[0].value(), "@env");
     assert_eq!(env[0].kind(), CompletionKind::Intrinsic);
 
-    let glob_source = "let files = gl('*.opaal')";
+    let glob_source = "let files = @gl('*.opaal')";
     let glob_cursor = glob_source.find('(').unwrap();
     let glob = CompletionEngine::new(CompletionCatalog::from_runtime(
         &registry,
         &ScopeStack::new(),
     ))
     .complete(glob_source, glob_cursor);
-    assert_eq!(glob[0].value(), "glob");
+    assert_eq!(glob[0].value(), "@glob");
     assert_eq!(glob[0].kind(), CompletionKind::Intrinsic);
 
     let mut value_shadow = ScopeStack::new();
     value_shadow
         .declare("float", BindingMutability::Immutable, &Value::Null)
         .expect("unique shadow");
+    let engine = CompletionEngine::new(CompletionCatalog::from_runtime(&registry, &value_shadow));
+    assert_eq!(engine.complete(source, cursor)[0].value(), "@float");
+    let source = "let value = fl(3.9)";
+    let cursor = source.find('(').unwrap();
     let value = CompletionEngine::new(CompletionCatalog::from_runtime(&registry, &value_shadow))
         .complete(source, cursor);
     assert_eq!(value.len(), 1);
@@ -403,16 +438,16 @@ fn wildcard_completion_preserves_the_edited_pattern() {
         "scripts/quo'te.opaal",
     ]);
     let engine = CompletionEngine::new(catalog);
-    let source = "let files = glob('scripts/**/*.op')";
+    let source = "let files = @glob('scripts/**/*.op')";
     let cursor = source.find("')").unwrap();
     let completed = engine.complete(source, cursor);
 
     assert_eq!(completed.len(), 1);
     assert_eq!(completed[0].value(), "'scripts/**/*.opaal'");
-    assert_eq!(completed[0].replacement(), 17..34);
+    assert_eq!(completed[0].replacement(), 18..35);
     assert!(engine.complete("cat scripts/**/.h", 18).is_empty());
 
-    let escaped_source = "let files = glob('scripts/\\*.op')";
+    let escaped_source = "let files = @glob('scripts/\\*.op')";
     let escaped_cursor = escaped_source.find("')").unwrap();
     assert_eq!(
         engine.complete(escaped_source, escaped_cursor)[0].value(),
@@ -421,16 +456,16 @@ fn wildcard_completion_preserves_the_edited_pattern() {
 
     for (source, expected) in [
         (
-            "let files = glob('scripts/[a-c]lpha.op')",
+            "let files = @glob('scripts/[a-c]lpha.op')",
             "'scripts/[a-c]lpha.opaal'",
         ),
-        ("let files = glob('scripts/?.op')", "'scripts/?.opaal'"),
+        ("let files = @glob('scripts/?.op')", "'scripts/?.opaal'"),
         (
-            "let files = glob('scripts/.hidden.op')",
+            "let files = @glob('scripts/.hidden.op')",
             "'scripts/.hidden.opaal'",
         ),
         (
-            "let files = glob('scripts/quo')",
+            "let files = @glob('scripts/quo')",
             "\"scripts/quo'te.opaal\"",
         ),
     ] {

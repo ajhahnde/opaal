@@ -38,6 +38,7 @@ struct ScopeFrame {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScopeStack {
     frames: Vec<ScopeFrame>,
+    script_arguments: Option<Value>,
 }
 
 impl ScopeStack {
@@ -45,7 +46,21 @@ impl ScopeStack {
     pub fn new() -> Self {
         Self {
             frames: vec![ScopeFrame::default()],
+            script_arguments: None,
         }
+    }
+
+    pub(crate) fn for_script_arguments(arguments: &[String]) -> Self {
+        Self {
+            script_arguments: Some(Value::list(
+                arguments.iter().cloned().map(Value::string).collect(),
+            )),
+            ..Self::new()
+        }
+    }
+
+    pub(crate) fn script_arguments(&self) -> Option<&Value> {
+        self.script_arguments.as_ref()
     }
 
     #[must_use]
@@ -79,7 +94,10 @@ impl ScopeStack {
                     .collect(),
             })
             .collect();
-        Self { frames }
+        Self {
+            frames,
+            script_arguments: self.script_arguments.clone(),
+        }
     }
 
     pub fn push(&mut self) {
@@ -186,16 +204,19 @@ impl ScopeStack {
     }
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
-        self.frames
-            .iter()
-            .flat_map(|frame| frame.bindings.iter().map(|(_, binding)| &binding.value))
+        self.script_arguments.iter().chain(
+            self.frames
+                .iter()
+                .flat_map(|frame| frame.bindings.iter().map(|(_, binding)| &binding.value)),
+        )
     }
 
     pub(crate) fn shape_frames(
         &self,
     ) -> impl Iterator<Item = impl Iterator<Item = crate::eval::shape::Node<'_>>> {
-        self.frames.iter().map(|frame| {
-            frame.bindings.iter().flat_map(|(_, binding)| {
+        self.frames.iter().enumerate().map(|(index, frame)| {
+            let arguments = self.script_arguments.iter().filter(move |_| index == 0);
+            let bindings = frame.bindings.iter().flat_map(|(_, binding)| {
                 [
                     Some(crate::eval::shape::Node::Value(&binding.value)),
                     binding
@@ -209,7 +230,10 @@ impl ScopeStack {
                 ]
                 .into_iter()
                 .flatten()
-            })
+            });
+            arguments
+                .map(crate::eval::shape::Node::Value)
+                .chain(bindings)
         })
     }
 

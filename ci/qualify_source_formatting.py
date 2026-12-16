@@ -23,14 +23,14 @@ if __package__:
     from .package_data_processing import SOURCE, digest
     from .package_release import PLATFORMS, ROOT, VERSION
     from .package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from .package_source_formatting import INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
+    from .package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
     from .qualify_data_processing import require, success, unpack
 else:
     from check_source_formatting import public_paths, seed_census
     from package_data_processing import SOURCE, digest
     from package_release import PLATFORMS, ROOT, VERSION
     from package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from package_source_formatting import INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
+    from package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, SLICE_FIXTURES
     from qualify_data_processing import require, success, unpack
 
 PAIRS = (("legacy.opaal", "canonical.opaal"), ("legacy-effects.opaal", "effects.opaal"),
@@ -1179,7 +1179,7 @@ def grouped_export_prefixes(run, work: Path, fixtures: Path, target: str) -> dic
     require(tests("purity.opaal", case="test_good")["counts"]["passed"] == 1,
             "unselected effectful body blocked pure case")
     purity = destination / "purity.opaal"
-    purity.write_bytes(b"let initial = env('GROUPED_EXPORT_CANARY')\n" + purity.read_bytes())
+    purity.write_bytes(b"let initial = @env('GROUPED_EXPORT_CANARY')\n" + purity.read_bytes())
     tests("purity.opaal", list_only=True)
     tests("purity.opaal", case="test_good", exit_code=2, failure="TEST_EFFECT")
     success(invoke("format", "--write", "noncanonical.opaal"), "prefix format")
@@ -1768,6 +1768,86 @@ def slice_queries(send, receive, request, work: Path, fixtures: Path, encoding: 
         "slice endpoint diagnostic range differs")
 
 
+def explicit_builtin_cli(run, work: Path, fixtures: Path, target: str) -> dict:
+    directory = fixtures / "explicit-builtins"
+    require({path.name for path in directory.iterdir()} == set(BUILTIN_FIXTURES),
+            "Expression builtin fixture census differs")
+    candidate = directory / "standalone.opaal"
+    success(run("format", "--check", candidate), "Builtin formatting")
+    success(run("check", candidate), "Builtin source check")
+    output = success(run(candidate, "alpha", "--beta", "", "ü"), "Builtin script")
+    require(output == "3\n@release\nuser@example.com\nalpha\n--beta\n\nü\n7\n".encode(),
+            "Builtin status or argument bytes differ")
+    legacy = run("check", directory / "legacy.opaal")
+    require(legacy.returncode == 1 and not legacy.stdout
+            and all(name in legacy.stderr for name in (b"@status", b"@int", b"@args")),
+            "Obsolete implicit builtins did not receive migration diagnostics")
+    project = work / "builtin-floor"
+    shutil.copytree(fixtures / "project", project)
+    shutil.copyfile(directory / "floor.opaal.toml", project / "opaal.toml")
+    shutil.copyfile(directory / "project-tasks.opaal", project / "tasks.opaal")
+    tool_lock = {"macos-arm64": "tools-macos.toml", "linux-arm64": "tools-linux-arm64.toml",
+                 "linux-x86_64": "tools-linux.toml"}[target]
+    shutil.copyfile(project / tool_lock, project / "tools.toml")
+    args = ("--project", "opaal.toml", "--task", "verify", "--environment", "ci")
+    checked = run("check", *args, cwd=project)
+    if VERSION.startswith("1.12."):
+        require(checked.returncode == 1 and b"PROJECT022" in checked.stderr,
+                "The version floor did not refuse the project before source admission")
+        floor = "PROJECT022"
+    else:
+        success(checked, "Builtin project source check")
+        accepted = success(run("plan", *args, "--expires-in", "900s", "--out", "plan.json",
+                               "--format", "digest", cwd=project), "Builtin project plan").decode().strip()
+        success(run("execute", "--plan", "plan.json", "--accept", accepted,
+                    "--journal", "run.jsonl", cwd=project), "Builtin project execution")
+        success(run("audit", "--project", "opaal.toml", "--journal", "run.jsonl",
+                    "--out", "audit.json", cwd=project), "Builtin project audit")
+        audit = json.loads((project / "audit.json").read_bytes())
+        require(audit["primary"]["value_digest"] == "sha256:" + digest(b"5"),
+                "Builtin project returned an unexpected typed value")
+        floor = "admitted"
+    return {"stdout_sha256": digest(output), "legacy_check_exit": legacy.returncode, "project_floor": floor}
+
+
+def explicit_builtin_queries(send, receive, request, work: Path, fixtures: Path, encoding: str) -> None:
+    uri = (work / "builtin-query.opaal").as_uri()
+    document = {"uri": uri}
+    text = (fixtures / "explicit-builtins/standalone.opaal").read_text()
+    send({"method": "textDocument/didOpen", "params": {"textDocument": {
+        **document, "languageId": "opaal", "version": 1, "text": text}}})
+    require(receive((uri, 1))["params"]["diagnostics"] == [], "Explicit builtin source did not check")
+
+    def query(method, line, character):
+        return request("textDocument/" + method, {"textDocument": document,
+                       "position": {"line": line, "character": character}})["result"]
+
+    lines = text.splitlines()
+    line = next(index for index, value in enumerate(lines) if "@int(" in value)
+    column = lines[line].index("@int")
+    hover = query("hover", line, column)
+    require("@int(value: Int | Float) -> Int" in hover["contents"]["value"], "Intrinsic hover differs")
+    require(query("definition", line, column) is None, "Builtin reference has a lexical definition")
+    signature = query("signatureHelp", line, lines[line].index("3.9") + 1)
+    require(signature["signatures"][0]["label"] == "@int(value: Int | Float) -> Int",
+            "Intrinsic signature differs")
+
+    for version, edited in ((2, "let value = ['界🙂', @staZZ]\n"), (3, "let value = @status\n")):
+        send({"method": "textDocument/didChange", "params": {
+            "textDocument": {**document, "version": version}, "contentChanges": [{"text": edited}]}})
+        diagnostics = receive((uri, version))["params"]["diagnostics"]
+        if version == 3:
+            require(diagnostics == [], "Explicit builtin replacement retained diagnostics")
+            break
+        prefix = edited[:edited.index("@")]
+        start = len(prefix.encode("utf-16-le")) // 2 if encoding == "utf-16" else len(prefix.encode())
+        require([item["code"] for item in diagnostics] == ["MOD027"], "Unknown builtin diagnostic differs")
+        status, = [item for item in query("completion", 0, start + 4) if item["label"] == "@status"]
+        require(status["textEdit"] == {"newText": "@status", "range": {
+            "start": {"line": 0, "character": start}, "end": {"line": 0, "character": start + 6}}},
+            "Builtin completion did not replace the full prefixed token")
+
+
 def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dict) -> list[str]:
     observations = []
     for encoding in ("utf-8", "utf-16"):
@@ -1848,6 +1928,8 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
                 observations.append(f"{encoding}: List map binder, signature, completion and diagnostic ranges")
                 slice_queries(send, receive, request, work, fixtures, encoding)
                 observations.append(f"{encoding}: slice endpoint definitions, references, completion and diagnostics")
+                explicit_builtin_queries(send, receive, request, work, fixtures, encoding)
+                observations.append(f"{encoding}: explicit builtin hover, signature, diagnostics and replacement range")
                 documents = [(name, (fixtures / name).read_text()) for name in
                              ("legacy.opaal", "canonical.opaal", "invalid.opaal", "incomplete.opaal")]
                 documents.extend((name, (fixtures / name).read_text()) for name in (
@@ -2444,6 +2526,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
         exports_report = grouped_export_prefixes(run, root, fixtures, target)
         inline_report = inline_module_exports(run, root, fixtures, target)
         actions_report = action_declarations(run, binary, root, fixtures, target)
+        builtin_report = explicit_builtin_cli(run, root, fixtures, target)
         lsp_report = framed_formatting(installed / "opaal-language-server", root, fixtures, environment)
         terminal_continuation(binary, root, environment)
         map_report["terminal_continuation"] = True
@@ -2468,6 +2551,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
                 "list_map": map_report,
                 "list_string_slicing": slices_report,
                 "inline_module_exports": inline_report,
+                "explicit_builtins": builtin_report,
                 "action_declarations": actions_report, "language_server": lsp_report, "bounded_cases": bounded,
                 "assertions": ["exact fixture/source/program identity", "legacy/canonical execution and checking",
                                "exact action/function/comment bytes and idempotence", "read-only check and mode/inode retention",

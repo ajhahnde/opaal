@@ -4,6 +4,10 @@ This development extension associates `.opaal` files with OPAAL and uses a
 pinned Tree-sitter grammar for highlighting. An installed OPAAL language server
 provides diagnostics, go to definition, and whole-document formatting.
 
+The checked-in grammar pin and highlights support the OPAAL 1.12 source
+syntax. The 1.13 expression builtin syntax requires a matching grammar and
+query update for Zed highlighting.
+
 ## Install from source
 
 1. Install Zed and the matching OPAAL CLI and language server. On Linux, use

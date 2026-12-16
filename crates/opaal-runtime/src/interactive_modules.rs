@@ -140,6 +140,7 @@ impl InteractiveModules {
                     .with_limit(AnalysisLimitKind::WorkUnits, work_remaining)
                     .with_limit(AnalysisLimitKind::AstNodes, nodes_remaining);
                 let report = match ModuleProgramLoader::new(&snapshots, &snapshots)
+                    .without_script_arguments()
                     .with_source_ids(ids, start)
                     .analyze_with_limits_controlled(&canonical, control, limits)
                 {

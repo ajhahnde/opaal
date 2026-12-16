@@ -582,10 +582,11 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
         "import './library.opaal' as library\n",
         "let message = library::greet('world')\n",
         "let copied = library::greet\n",
-        "let whole = int(3.9)\n",
-        "let home = env('HOME')\n",
-        "let files = glob('*.opaal')\n",
-        "let latest = status\n",
+        "let whole = @int(3.9)\n",
+        "let home = @env('HOME')\n",
+        "let files = @glob('*.opaal')\n",
+        "let latest = @status\n",
+        "let argv = @args\n",
         "copied\n",
         "pwd\n",
         "^tool\n",
@@ -670,7 +671,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     );
     assert_eq!(signature["activeParameter"], 0);
 
-    let intrinsic_call = root.find("int(3.9)").unwrap() + 1;
+    let intrinsic_call = root.find("@int(3.9)").unwrap() + 1;
     let intrinsic_completion = request(
         &workspace,
         PositionEncoding::Utf16,
@@ -684,7 +685,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|candidate| candidate["label"] == "int")
+            .any(|candidate| candidate["label"] == "@int")
     );
     let intrinsic_hover = request(
         &workspace,
@@ -696,7 +697,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     .unwrap();
     let intrinsic_hover = intrinsic_hover["contents"]["value"].as_str().unwrap();
     assert!(
-        intrinsic_hover.contains("int(value: Int | Float) -> Int"),
+        intrinsic_hover.contains("@int(value: Int | Float) -> Int"),
         "{intrinsic_hover}"
     );
 
@@ -711,11 +712,11 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     .unwrap();
     assert_eq!(
         intrinsic_signature["signatures"][0]["label"],
-        "int(value: Int | Float) -> Int"
+        "@int(value: Int | Float) -> Int"
     );
     assert_eq!(intrinsic_signature["activeParameter"], 0);
 
-    let env_call = root.find("env('HOME')").unwrap() + 1;
+    let env_call = root.find("@env('HOME')").unwrap() + 1;
     let env_hover = request(
         &workspace,
         PositionEncoding::Utf16,
@@ -728,10 +729,10 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
         env_hover["contents"]["value"]
             .as_str()
             .unwrap()
-            .contains("env(name: String) -> Any")
+            .contains("@env(name: String) -> Any")
     );
 
-    let glob_call = root.find("glob('*.opaal')").unwrap() + 1;
+    let glob_call = root.find("@glob('*.opaal')").unwrap() + 1;
     let glob_hover = request(
         &workspace,
         PositionEncoding::Utf16,
@@ -744,7 +745,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
         glob_hover["contents"]["value"]
             .as_str()
             .unwrap()
-            .contains("glob(pattern: String | Path) -> List[Path]")
+            .contains("@glob(pattern: String | Path) -> List[Path]")
     );
     let glob_argument = root.find("'*.opaal'").unwrap() + 2;
     let glob_signature = request(
@@ -757,7 +758,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     .unwrap();
     assert_eq!(
         glob_signature["signatures"][0]["label"],
-        "glob(pattern: String | Path) -> List[Path]"
+        "@glob(pattern: String | Path) -> List[Path]"
     );
 
     let status_read = root.find("status").unwrap() + 2;
@@ -773,8 +774,32 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
         status_hover["contents"]["value"]
             .as_str()
             .unwrap()
-            .contains("dynamic status: Any")
+            .contains("@status: Any")
     );
+    let argv = root.find("@args").unwrap();
+    let argv_hover = request(
+        &workspace,
+        PositionEncoding::Utf16,
+        &control,
+        "textDocument/hover",
+        positional(&root_uri, root, argv, PositionEncoding::Utf16),
+    )
+    .unwrap();
+    assert!(
+        argv_hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("@args: List[String]")
+    );
+    let definition = request(
+        &workspace,
+        PositionEncoding::Utf16,
+        &control,
+        "textDocument/definition",
+        positional(&root_uri, root, argv, PositionEncoding::Utf16),
+    )
+    .unwrap();
+    assert_eq!(definition, Value::Null);
 
     let command = root.find("pwd\n").unwrap() + 1;
     let command_hover = request(

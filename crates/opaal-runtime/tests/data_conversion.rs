@@ -497,7 +497,7 @@ fn shared_data_does_not_admit_filesystem_clock_process_or_environment_authority(
             "{call}: {result:?}"
         );
     }
-    let result = session(Value::Null).submit("isolation.opaal", "import std::data as data\nimport std::list as list\ndef transform(x: Int) -> Any { let decoded = data::json_decode(data::json_encode(x)); env('OPAAL_DATA_SECRET') }\nlist::map[Int, Any]([1], transform)", &NoExecutables, &FakePlatform::full(), &FakeClock::new(), &mut Vec::new());
+    let result = session(Value::Null).submit("isolation.opaal", "import std::data as data\nimport std::list as list\ndef transform(x: Int) -> Any { let decoded = data::json_decode(data::json_encode(x)); @env('OPAAL_DATA_SECRET') }\nlist::map[Int, Any]([1], transform)", &NoExecutables, &FakePlatform::full(), &FakeClock::new(), &mut Vec::new());
     assert!(
         matches!(result, Ok(SubmitOutcome::Refused(_))),
         "{result:?}"

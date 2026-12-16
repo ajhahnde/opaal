@@ -7,5 +7,5 @@ def build_arguments(items: List[String]) -> List[String]
     }
 }
 
-let transformed = build_arguments(args)
+let transformed = build_arguments(@args)
 transformed

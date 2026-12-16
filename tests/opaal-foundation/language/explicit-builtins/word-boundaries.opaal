@@ -1,0 +1,5 @@
+let result = @status.code
+let number = @int(3.9)
+^@release @status @release user@example.com pre-@ifé+post @1#tag '@args' "@float" \@glob x{@int(3.9)}y "pre{@status.code}post" ...{@args} > @output
+\@release @@status
+@unknown | ^consume

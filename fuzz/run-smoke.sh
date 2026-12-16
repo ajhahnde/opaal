@@ -38,6 +38,7 @@ for path in sorted(source.rglob('*.opaal')):
 PY
 
 corpus_roots=(
+  "$repository_root/tests/opaal-foundation/language/explicit-builtins"
   "$repository_root/tests/opaal-foundation/language/grammar/complete"
   "$repository_root/tests/opaal-foundation/language/grammar/incomplete"
   "$repository_root/tests/opaal-foundation/language/grammar/invalid"

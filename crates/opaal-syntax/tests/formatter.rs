@@ -6,6 +6,23 @@ use opaal_syntax::{FormatOutcome, SourceFile, SourceId, format_source_opaal};
 mod formatting;
 
 #[test]
+fn builtin_prefixes_and_literal_words_survive_formatting() {
+    let corpus = include_str!(
+        "../../../tests/opaal-foundation/language/explicit-builtins/word-boundaries.opaal"
+    );
+    assert_eq!(roundtrip(corpus), corpus);
+    assert_eq!(
+        roundtrip("let  n = @int( 3.9 )\n^echo  \"pre{  @status.code  }post\"  ...{  @args  }\n"),
+        "let n = @int( 3.9 )\n^echo \"pre{@status.code}post\" ...{@args}\n"
+    );
+    let malformed = SourceFile::new(SourceId::new(3_007), "prefix.opaal", "let value = @ status");
+    assert!(matches!(
+        format_source_opaal(&malformed),
+        FormatOutcome::Invalid(_)
+    ));
+}
+
+#[test]
 fn inline_export_format_preserves_docs_and_continuation() {
     assert_eq!(
         roundtrip(

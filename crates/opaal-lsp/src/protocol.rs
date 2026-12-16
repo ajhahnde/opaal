@@ -229,7 +229,7 @@ pub(crate) fn initialize_result(position_encoding: &str) -> Value {
         "capabilities": {
             "positionEncoding": position_encoding,
             "textDocumentSync": {"openClose": true, "change": 1},
-            "completionProvider": {"resolveProvider": false},
+            "completionProvider": {"resolveProvider": false, "triggerCharacters": ["@"]},
             "hoverProvider": true,
             "signatureHelpProvider": {},
             "definitionProvider": true,

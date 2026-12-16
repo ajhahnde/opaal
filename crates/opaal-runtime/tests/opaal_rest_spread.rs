@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use opaal_platform::FakePlatform;
 use opaal_runtime::builtin::standard_registry;
-use opaal_runtime::eval::{FakeClock, RuntimeErrorKind, evaluate, expand_spread};
+use opaal_runtime::eval::{FakeClock, RuntimeErrorKind, expand_spread};
 use opaal_runtime::module::{
     ModuleCanonicalizer, ModuleId, ModulePathError, ModuleProgramLoader, ModuleSourceError,
     ModuleSourceLoader,
@@ -124,14 +124,12 @@ fn rest_spread_manifest_closes_static_and_dynamic_mismatch_routes() {
 
 #[test]
 fn pure_list_rest_then_explicit_spread_preserves_every_argument_exactly() {
-    let source = SourceFile::new(
-        SourceId::new(1_300),
-        "build-arguments.opaal",
-        fs::read_to_string(fixture_root().join("complete/build-arguments.opaal")).unwrap(),
-    );
-    let ParseOutcome::Complete(parsed) = parse_opaal(&source) else {
-        panic!("the build-argument fixture must parse");
-    };
+    let root = fixture_root();
+    let program = ModuleProgramLoader::new(&FixtureModules, &FixtureModules)
+        .load(&root.join("complete/build-arguments.opaal"))
+        .unwrap();
+    let registry = standard_registry();
+    let platform = FakePlatform::full();
 
     for total in 0..=64 {
         let mut arguments = Vec::with_capacity(total);
@@ -146,15 +144,21 @@ fn pure_list_rest_then_explicit_spread_preserves_every_argument_exactly() {
                 _ => format!("--option={index}"),
             });
         }
-        let mut scope = ScopeStack::new();
-        scope
-            .declare(
-                "args",
-                BindingMutability::Immutable,
-                &Value::list(arguments.iter().cloned().map(Value::string).collect()),
-            )
-            .unwrap();
-        let tail = evaluate(&parsed, &source, &mut scope).unwrap();
+        let tail = execute_module_program(
+            &program,
+            &arguments,
+            &root,
+            &mut Environment::new(),
+            &registry,
+            &NoExecutables,
+            &SessionOptions::default(),
+            &platform,
+            Arc::new(FakeClock::new()),
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .value()
+        .clone();
         let expected = arguments.iter().skip(1).cloned().collect::<Vec<_>>();
         assert_eq!(
             tail,

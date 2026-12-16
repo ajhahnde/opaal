@@ -108,3 +108,102 @@ fn checker_analyzes_effects_without_executing_them() {
     assert!(output.stderr.is_empty());
     assert!(!marker.exists(), "checking must not execute source effects");
 }
+
+#[test]
+fn builtin_input_context_and_legacy_diagnostics_follow_resolution() {
+    let temp = TempDir::new("builtin-input-context");
+    let library = temp.source(
+        "library.opaal",
+        "export def capture() -> List[String] { return @args }\n",
+    );
+    let root = temp.source(
+        "root.opaal",
+        "import './library.opaal' as library\nlet argv = library::capture()\n",
+    );
+    assert!(
+        opaal([OsStr::new("check"), library.as_os_str()])
+            .status
+            .success()
+    );
+    let output = opaal([OsStr::new("check"), root.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("library.opaal:1:"), "{error}");
+    assert!(
+        error.contains("`@args` is available only in the invoked script root"),
+        "{error}"
+    );
+
+    for (source, expected) in [
+        ("let value = @unknown", "unknown builtin `@unknown`"),
+        ("@unknown", "Use `^@unknown`"),
+        ("let value = @", "prefix requires a builtin name"),
+        (
+            "let value = @status()",
+            "builtin value `@status` cannot be called",
+        ),
+        ("let value = @int", "requires a direct call"),
+        (
+            "let value = @int[Float](3.9)",
+            "do not accept explicit type arguments",
+        ),
+        (
+            "let value = @int[Float, Bool](3.9)",
+            "do not accept explicit type arguments",
+        ),
+        ("let value = @env(42)", "SIG004"),
+        ("let value = @int(1, 2)", "SIG003"),
+        (
+            "let value = int[Float, Bool](3.9)",
+            "remove these type arguments",
+        ),
+        ("let value = {status}", "status: @status"),
+        (
+            "type Snapshot = { status: Any }\nlet value = Snapshot {status}",
+            "status: @status",
+        ),
+    ] {
+        let root = temp.source("negative.opaal", source);
+        let output = opaal([OsStr::new("check"), root.as_os_str()]);
+        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{source}: {error}");
+        if source == "let value = @unknown" {
+            assert!(!error.contains("`^@unknown`"), "{error}");
+        }
+    }
+
+    let lexical = temp.source(
+        "lexical.opaal",
+        "def int[T](value: T) -> T { return value }\nlet local = int[String]('local')\n",
+    );
+    assert!(
+        opaal([OsStr::new("check"), lexical.as_os_str()])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn explicit_builtins_preserve_argument_bytes_and_live_status() {
+    let temp = TempDir::new("builtin-script");
+    let path = temp.source(
+        "explicit.opaal",
+        include_str!("../../../tests/golden/source-formatting/explicit-builtins/standalone.opaal"),
+    );
+    let checked = opaal([OsStr::new("check"), path.as_os_str()]);
+    assert!(checked.status.success(), "{checked:?}");
+    let output = opaal([
+        path.as_os_str(),
+        OsStr::new("two words"),
+        OsStr::new("--beta"),
+        OsStr::new(""),
+        OsStr::new("ü"),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        "3\n@release\nuser@example.com\ntwo words\n--beta\n\nü\n7\n".as_bytes()
+    );
+}

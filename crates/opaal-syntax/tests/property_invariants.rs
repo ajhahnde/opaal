@@ -566,6 +566,7 @@ impl<'source> SpanChecker<'source> {
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
             ExpressionKind::Name(reference) => self.name_reference(*reference),
+            ExpressionKind::Builtin(name) => self.identifier(*name),
             ExpressionKind::Qualified(name) => self.qualified_name(name),
             ExpressionKind::Tuple(tuple) => self.tuple(tuple, Self::expression),
             ExpressionKind::List(items) => {

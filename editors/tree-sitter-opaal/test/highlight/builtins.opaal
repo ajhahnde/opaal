@@ -1,7 +1,7 @@
-let latest: Status = status
+let latest: Status = @status
 #           ^ type.builtin
 #                    ^ variable.builtin
-let number = int(3.0)
+let number = @int(3.0)
 #            ^ function.builtin
 let record = { status: result.status }
 #              ^ property
@@ -14,3 +14,12 @@ pwd
 # ^ function
 let external = other::int(2)
 #                     ^ function
+let local = int(2)
+#           ^ function
+^@release @status '@args' > @glob
+# ^ function
+#                   ^ string
+^printf ...{@args} "{@status.code}" {@float(5)}
+#           ^ variable.builtin
+#                    ^ variable.builtin
+#                                    ^ function.builtin

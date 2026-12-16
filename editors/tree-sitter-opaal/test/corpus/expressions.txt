@@ -259,12 +259,12 @@ let first = 1
       operand: (integer))))
 
 ================
-Value conditional with a dynamic status reference
+Value conditional with an explicit status reference
 ================
 
-let code = if status == null { 0 }
-else if status.code < 0 { 1 }
-else { status.code }
+let code = if @status == null { 0 }
+else if @status.code < 0 { 1 }
+else { @status.code }
 
 ----------------
 
@@ -273,21 +273,21 @@ else { status.code }
     pattern: (identifier)
     value: (if_expression
       condition: (binary_expression
-        left: (dynamic_reference)
+        left: (builtin_reference)
         right: (null))
       consequence: (value_block
         (integer))
       alternative: (if_expression
         condition: (binary_expression
           left: (member_expression
-            object: (dynamic_reference)
+            object: (builtin_reference)
             member: (identifier))
           right: (integer))
         consequence: (value_block
           (integer))
         alternative: (value_block
           (member_expression
-            object: (dynamic_reference)
+            object: (builtin_reference)
             member: (identifier)))))))
 
 ================
@@ -459,7 +459,7 @@ let forced_comma = (^printf "%s" ,)
           (bare_word))))))
 
 ================
-Contextual status in grouped values and commands
+Lexical status in grouped values and commands
 ================
 
 let command = (status , b)
@@ -488,7 +488,7 @@ let literals = (true, false, null)
   (binding_declaration
     pattern: (identifier)
     value: (tuple_expression
-      (dynamic_reference)
+      (identifier)
       (identifier)))
   (binding_declaration
     pattern: (identifier)
@@ -500,7 +500,7 @@ let literals = (true, false, null)
   (binding_declaration
     pattern: (identifier)
     value: (grouped_expression
-      (dynamic_reference)))
+      (identifier)))
   (binding_declaration
     pattern: (identifier)
     value: (grouped_expression
@@ -535,7 +535,7 @@ let literals = (true, false, null)
     pattern: (identifier)
     value: (grouped_expression
       (binary_expression
-        left: (dynamic_reference)
+        left: (identifier)
         right: (identifier))))
   (binding_declaration
     pattern: (identifier)

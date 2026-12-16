@@ -254,7 +254,7 @@ impl ScriptFailure {
 /// Named dependencies initialize once per canonical module. Each module owns
 /// an isolated lexical root seeded with immutable snapshots of its imports;
 /// load-only dependencies remain dormant. The root module additionally sees
-/// the explicitly supplied immutable `args` list in a synthetic parent frame.
+/// the explicitly supplied immutable `@args` list in its invocation context.
 #[allow(clippy::too_many_arguments)]
 pub fn execute_module_program_outcome(
     program: &ModuleProgram,
@@ -416,23 +416,11 @@ fn execute_module_program_with_standard_host(
     let mut child_starts = ChildStartBudget::per_submission();
 
     for module in module_initialization_order(program) {
-        let mut scope = ScopeStack::new();
-        if &module == program.graph().root() {
-            scope
-                .declare_admitted(
-                    "args",
-                    BindingMutability::Immutable,
-                    Value::list(
-                        script_arguments
-                            .iter()
-                            .cloned()
-                            .map(Value::string)
-                            .collect(),
-                    ),
-                )
-                .expect("a fresh root input frame has no binding collisions");
-            scope.push();
-        }
+        let mut scope = if &module == program.graph().root() {
+            ScopeStack::for_script_arguments(script_arguments)
+        } else {
+            ScopeStack::new()
+        };
         for alias in program.aliases().aliases(&module) {
             declare_qualified_alias_values(
                 &mut scope,

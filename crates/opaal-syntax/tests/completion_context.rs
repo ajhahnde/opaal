@@ -147,7 +147,7 @@ fn quoted_and_glob_paths_retain_decoded_prefixes_and_source_styles() {
     );
     assert_eq!(literal_dollar.prefix(), "$dir/file");
 
-    let glob_source = "let files = glob('scripts/**/*.fs')";
+    let glob_source = "let files = @glob('scripts/**/*.fs')";
     let glob_cursor = glob_source.find("')").unwrap();
     let glob =
         completion_target(glob_source, glob_cursor).expect("a glob literal has a path context");

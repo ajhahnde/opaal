@@ -75,6 +75,30 @@ fn complete_source_uses_stable_semantic_categories_without_changing_text() {
 }
 
 #[test]
+fn builtin_atoms_are_highlighted_only_at_expression_sites() {
+    let source =
+        "let status = @status\n^@status @status '@status' \"@status {@status.code}\" > @status";
+    let segments = SyntaxHighlighter::new().highlight(source);
+    assert_lossless(source, &segments);
+    assert_eq!(
+        segments
+            .iter()
+            .filter(|segment| segment.text() == "@status")
+            .map(|segment| segment.kind())
+            .collect::<Vec<_>>(),
+        [
+            HighlightKind::Keyword,
+            HighlightKind::Plain,
+            HighlightKind::Plain,
+            HighlightKind::Keyword,
+            HighlightKind::Plain
+        ],
+    );
+    let incomplete = SyntaxHighlighter::new().highlight("let value = [@status");
+    assert_segment(&incomplete, "@status", HighlightKind::Keyword);
+}
+
+#[test]
 fn incomplete_multiline_source_keeps_token_styles_without_error_coloring() {
     let source = "if true {\n    echo \"💡 {name";
     let parsed = SourceFile::new(SourceId::new(1), "<test>", source);

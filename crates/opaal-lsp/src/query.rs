@@ -9,6 +9,7 @@ use opaal_runtime::command::{
     CommandArgumentKind, CommandArgumentSchema, CommandDynamicTail, CommandOptionTerminator,
     NamespaceClass,
 };
+use opaal_runtime::intrinsic::Builtin;
 use opaal_runtime::module::{
     AnalysisControl, CallableKind, FunctionSignature, ModuleAnalysisOutcome, ModuleEffect,
     ModuleOrigin, ModuleProgram, ModuleProgramLoader,
@@ -191,6 +192,21 @@ fn completion(
     let commands = standard_registry();
     let mut candidates = Vec::new();
 
+    if target.is_builtin_prefix() {
+        let script_root = !snapshot.document_may_belong_to_project(document);
+        for builtin in Builtin::ALL {
+            let spelling = builtin.spelling();
+            if (builtin != Builtin::Args || script_root) && spelling.starts_with(target.prefix()) {
+                let kind = if matches!(builtin, Builtin::Intrinsic(_)) {
+                    3
+                } else {
+                    6
+                };
+                candidates.push(CompletionCandidate::new(spelling, spelling, 1, kind));
+            }
+        }
+    }
+
     match target.context() {
         CompletionContext::Command {
             forced_external: false,
@@ -249,7 +265,7 @@ fn completion(
             let prefix = target.prefix();
             for name in names
                 .into_iter()
-                .filter(|name| name.name().starts_with(prefix))
+                .filter(|name| !name.name().starts_with('@') && name.name().starts_with(prefix))
             {
                 match target.context() {
                     CompletionContext::Command { .. } => candidates.push(CompletionCandidate::new(
@@ -400,7 +416,7 @@ fn hover(
                 let intrinsic = hover.intrinsic();
                 format!(
                     "```opaal\n{}({}: {}) -> {}\n```\n\n{}",
-                    intrinsic.name(),
+                    Builtin::Intrinsic(intrinsic).spelling(),
                     intrinsic.parameter_name(),
                     intrinsic.parameter_type_label(),
                     intrinsic.result_type(),
@@ -410,11 +426,14 @@ fn hover(
             Some(SemanticHover::DynamicBinding(hover)) => {
                 let binding = hover.binding();
                 format!(
-                    "```opaal\ndynamic {}: {}\n```\n\n{}",
-                    binding.name(),
+                    "```opaal\n{}: {}\n```\n\n{}",
+                    Builtin::Status.spelling(),
                     binding.result_type(),
                     binding.documentation(),
                 )
+            }
+            Some(SemanticHover::ScriptArguments) => {
+                "```opaal\n@args: List[String]\n```\n\nThe invoked script root's ordered UTF-8 argument strings.".to_owned()
             }
             Some(SemanticHover::Binding(binding)) => {
                 format!(
@@ -550,7 +569,7 @@ fn signature_help(
             "signatures": [{
                 "label": format!(
                     "{}({}: {}) -> {}",
-                    intrinsic.name(),
+                    Builtin::Intrinsic(intrinsic).spelling(),
                     intrinsic.parameter_name(),
                     intrinsic.parameter_type_label(),
                     intrinsic.result_type(),
