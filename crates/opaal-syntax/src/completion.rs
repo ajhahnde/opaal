@@ -41,6 +41,7 @@ pub struct CompletionTarget {
     context: CompletionContext,
     replacement: Range<usize>,
     prefix: String,
+    builtin_prefix: bool,
 }
 
 impl CompletionTarget {
@@ -58,6 +59,12 @@ impl CompletionTarget {
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
+
+    /// Returns whether the cursor is in a prefixed builtin expression.
+    #[must_use]
+    pub const fn is_builtin_prefix(&self) -> bool {
+        self.builtin_prefix
+    }
 }
 
 /// Classifies a UTF-8 byte cursor through the lossless token stream.
@@ -71,6 +78,20 @@ pub fn completion_target(source: &str, cursor: usize) -> Option<CompletionTarget
     }
     let source_file = SourceFile::new(SourceId::new(0), "<completion>", source);
     let tokens = lex_opaal(&source_file);
+    if let Some(token) = tokens.iter().find(|token| {
+        token.kind() == TokenKind::AtWord
+            && token.span().start() < cursor
+            && cursor <= token.span().end()
+    }) && crate::parser::builtin_spans_in_tokens(&source_file, &tokens).contains(&token.span())
+    {
+        let start = token.span().start();
+        return Some(CompletionTarget {
+            context: CompletionContext::Expression,
+            replacement: start..token.span().end(),
+            prefix: source[start..cursor].to_owned(),
+            builtin_prefix: true,
+        });
+    }
     let prefix = &tokens[..tokens.partition_point(|token| token.span().start() < cursor)];
     let import_group = prefix
         .iter()
@@ -131,6 +152,7 @@ pub fn completion_target(source: &str, cursor: usize) -> Option<CompletionTarget
         context,
         replacement: active.range,
         prefix: active.text.to_owned(),
+        builtin_prefix: false,
     })
 }
 
@@ -591,8 +613,13 @@ fn is_glob_argument(source: &str, tokens: &[Token], offset: usize) -> bool {
     let Some(callee) = open.checked_sub(1).and_then(|index| prior.get(index)) else {
         return false;
     };
-    callee.kind() == TokenKind::Identifier
-        && source.get(callee.span().start()..callee.span().end()) == Some("glob")
+    if callee.kind() != TokenKind::AtWord
+        || source.get(callee.span().start()..callee.span().end()) != Some("@glob")
+    {
+        return false;
+    }
+    let source_file = SourceFile::new(SourceId::new(0), "<completion>", source);
+    crate::parser::builtin_spans_in_tokens(&source_file, tokens).contains(&callee.span())
 }
 
 fn contains_glob_syntax(value: &str) -> bool {
@@ -746,6 +773,7 @@ fn is_word_component(kind: TokenKind) -> bool {
             | TokenKind::Keyword(_)
             | TokenKind::Number(_)
             | TokenKind::WordText
+            | TokenKind::AtWord
             | TokenKind::BareEscape
             | TokenKind::SingleQuoted
             | TokenKind::DoubleQuoteStart

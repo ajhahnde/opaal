@@ -13,20 +13,20 @@ syntax tree (AST) and evaluates the tree directly.
 Each package includes the `opaal` CLI and `opaal-language-server`.
 [Binary downloads](https://opaal-lang.org/download/) are also available.
 
-### DNF (Fedora)
+### DNF
 
 ```sh
 sudo dnf copr enable ajhahnde/opaal
 sudo dnf install opaal
 ```
 
-### Homebrew (macOS and Linux)
+### Homebrew
 
 ```sh
 brew install ajhahnde/opaal/opaal
 ```
 
-### APT (Debian and Ubuntu)
+### APT
 
 Download the repository key and display its fingerprint with GnuPG.
 

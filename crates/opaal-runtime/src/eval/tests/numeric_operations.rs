@@ -106,13 +106,13 @@ fn execute(body: &str) -> (Value, CountingHost) {
 #[test]
 fn tuple_selection_evaluates_each_argument_once_in_source_order() {
     let (value, host) = execute(
-        "math::clamp(({'1': 1, '2': 2, '3': 3})[env('next')], ({'1': 1, '2': 2, '3': 3})[env('next')], ({'1': 1, '2': 2, '3': 3})[env('next')])",
+        "math::clamp(({'1': 1, '2': 2, '3': 3})[@env('next')], ({'1': 1, '2': 2, '3': 3})[@env('next')], ({'1': 1, '2': 2, '3': 3})[@env('next')])",
     );
     assert_eq!(value, Value::Int(2));
     assert_eq!(host.reads, 3);
     assert_eq!(host.operations, 0);
     let (value, host) = execute(
-        "math::min(({'1': 1, '2': 2, '3': 3})[env('next')], ({'1': 1, '2': 2, '3': 3})[env('next')])",
+        "math::min(({'1': 1, '2': 2, '3': 3})[@env('next')], ({'1': 1, '2': 2, '3': 3})[@env('next')])",
     );
     assert_eq!(value, Value::Int(1));
     assert_eq!(host.reads, 2);

@@ -273,6 +273,84 @@ fn accepted_task_keeps_scalar_evidence_and_omits_tuple_digests() {
 }
 
 #[test]
+fn builtin_calls_preserve_pure_task_evidence_and_source_identity() {
+    let project = Project::new();
+    let path = project.0.join("saved-tasks.opaal");
+    let source = "action saved(expected_id: String, expected_platform: String, expected_revision: String) -> Int {\n    effects {}\n    return @int(@float(5))\n}\ntask saved = saved\n";
+    fs::write(&path, source).unwrap();
+    let old = project.plan("abc123");
+    fs::write(&path, format!("{source}# changed source\n")).unwrap();
+    let stale = project.run(&old, b"", false);
+    assert_eq!(stale.status.code(), Some(2), "{stale:?}");
+    assert!(stale.stdout.is_empty());
+    assert!(!project.0.join("run.jsonl").exists());
+    assert!(!project.0.join("receipt.json").exists());
+    fs::rename(project.0.join("plan.json"), project.0.join("old.plan.json")).unwrap();
+    let new = project.plan("abc123");
+    assert_ne!(old, new);
+    let run = project.run(&new, b"", false);
+    assert!(run.status.success(), "{run:?}");
+    assert!(run.stdout.is_empty(), "{run:?}");
+    let expected = json!(opaal_runtime::workflow::digest_bytes(b"5"));
+    assert_eq!(
+        project.read("audit.json")["primary"]["value_digest"],
+        expected
+    );
+    let journal = fs::read_to_string(project.0.join("run.jsonl")).unwrap();
+    let end = journal
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["kind"] == "action-end")
+        .expect("journal retains the action outcome");
+    assert_eq!(end["payload"]["outcome"]["value_digest"], expected);
+}
+
+#[test]
+fn project_checker_and_planner_reject_script_arguments_before_execution() {
+    for (initializer, body) in [("let argv = @args\n", ""), ("", "    let argv = @args\n")] {
+        let project = Project::new();
+        fs::write(project.0.join("saved-tasks.opaal"), format!(
+            "{initializer}action saved(expected_id: String, expected_platform: String, expected_revision: String) -> Int {{\n    effects {{}}\n{body}    return 5\n}}\ntask saved = saved\n"
+        )).unwrap();
+        for verb in ["check", "plan"] {
+            let mut args = vec![
+                verb,
+                "--project",
+                "opaal.toml",
+                "--task",
+                "saved",
+                "--environment",
+                "offline",
+                "--input",
+                "expected_id=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "--input",
+                "expected_platform=linux/amd64",
+                "--input",
+                "expected_revision=abc123",
+            ];
+            if verb == "plan" {
+                args.extend([
+                    "--expires-in",
+                    "900s",
+                    "--out",
+                    "plan.json",
+                    "--format",
+                    "digest",
+                ]);
+            }
+            let output = project.command(&args, b"");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success()
+                    && error.contains("`@args` is available only in the invoked script root"),
+                "{verb}: {output:?}"
+            );
+            assert!(!project.0.join("plan.json").exists());
+        }
+    }
+}
+
+#[test]
 fn typed_tuple_task_input_refuses_name_value_binding() {
     let project = Project::new();
     fs::write(

@@ -411,9 +411,9 @@ fn callback_failure_keeps_defining_source_frame_and_is_catchable() {
 #[test]
 fn callback_body_cannot_inherit_environment_or_process_authority() {
     for source in [
-        "list::map[Int, Any]([1], {|x| env('CALLBACK_TEST')})",
+        "list::map[Int, Any]([1], {|x| @env('CALLBACK_TEST')})",
         "list::map[Int, Any]([1], {|x| ^forbidden-program})",
-        "list::map[Int, Any]([1], {|x| glob('*')})",
+        "list::map[Int, Any]([1], {|x| @glob('*')})",
     ] {
         let result = execute(
             &load(source),

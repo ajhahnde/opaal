@@ -1,10 +1,12 @@
 //! ANSI-free semantic highlighting derived from the shared syntax pipeline.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
+use opaal_runtime::intrinsic::Builtin;
 use opaal_syntax::{
-    Keyword, LabelStyle, ParseOutcome, SourceFile, SourceId, Token, TokenKind, lex_opaal,
-    parse_opaal,
+    Keyword, LabelStyle, ParseOutcome, SourceFile, SourceId, Token, TokenKind,
+    builtin_expression_spans, lex_opaal, parse_opaal,
 };
 
 /// Stable semantic role for one exact interactive source fragment.
@@ -57,10 +59,30 @@ impl SyntaxHighlighter {
         let source = SourceFile::new(SourceId::new(0), "<interactive>", text);
         let tokens = lex_opaal(&source);
         let invalid_ranges = parser_invalid_ranges(&source);
+        let builtins: HashSet<_> = if tokens.iter().any(|token| token.kind() == TokenKind::AtWord) {
+            builtin_expression_spans(&source)
+                .into_iter()
+                .filter(|span| {
+                    source
+                        .slice(*span)
+                        .ok()
+                        .and_then(|text| text.strip_prefix('@'))
+                        .and_then(Builtin::from_name)
+                        .is_some()
+                })
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let mut segments = Vec::with_capacity(tokens.len());
 
         for token in tokens {
-            append_token_segments(&mut segments, &source, token, &invalid_ranges);
+            let kind = if builtins.contains(&token.span()) {
+                HighlightKind::Keyword
+            } else {
+                token_highlight_kind(token.kind())
+            };
+            append_token_segments(&mut segments, &source, token, kind, &invalid_ranges);
         }
         segments
     }
@@ -83,6 +105,7 @@ fn append_token_segments(
     output: &mut Vec<HighlightSegment>,
     source: &SourceFile,
     token: Token,
+    base_kind: HighlightKind,
     invalid_ranges: &[Range<usize>],
 ) {
     let token_span = token.span();
@@ -96,7 +119,6 @@ fn append_token_segments(
     boundaries.sort_unstable();
     boundaries.dedup();
 
-    let base_kind = token_highlight_kind(token.kind());
     for endpoints in boundaries.windows(2) {
         let range = endpoints[0]..endpoints[1];
         let invalid = base_kind == HighlightKind::Invalid
@@ -119,7 +141,8 @@ fn token_highlight_kind(kind: TokenKind) -> HighlightKind {
         TokenKind::Whitespace
         | TokenKind::Newline
         | TokenKind::Identifier
-        | TokenKind::WordText => HighlightKind::Plain,
+        | TokenKind::WordText
+        | TokenKind::AtWord => HighlightKind::Plain,
         TokenKind::LineContinuation
         | TokenKind::BareEscape
         | TokenKind::DoubleEscape

@@ -82,7 +82,7 @@ Usage:
 
 Arguments:
   SCRIPT        .opaal source file to execute
-  [ARGUMENT]... Ordered UTF-8 strings exposed to the root module as args
+  [ARGUMENT]... Ordered UTF-8 strings exposed to the root module as @args
   SOURCE        .opaal source root to analyze without execution
 
 Options:

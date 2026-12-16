@@ -153,6 +153,7 @@ pub fn run_tests<F: CheckFilesystem>(
     let control = AnalysisControl::cooperative(move || token.is_cancelled());
     let commands = standard_registry();
     let analysis = ModuleProgramLoader::new(filesystem, filesystem)
+        .without_script_arguments()
         .analyze_with_commands_and_limits_controlled(
             &request.source,
             &commands,

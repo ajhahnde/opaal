@@ -5,6 +5,6 @@ def test_good() -> Bool
 }
 def test_effect() -> Bool
 {
-    let value = env('GROUPED_EXPORT_CANARY')
+    let value = @env('GROUPED_EXPORT_CANARY')
     return true
 }

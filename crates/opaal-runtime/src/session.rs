@@ -1529,6 +1529,13 @@ impl EvaluationHost for SessionEvaluationHost<'_> {
         true
     }
 
+    fn has_bare_command(&self, name: &str) -> bool {
+        !matches!(
+            self.registry.classify(name),
+            crate::command::CommandClassification::Unknown
+        )
+    }
+
     fn manages_foreground_jobs(&self) -> bool {
         self.jobs
             .as_ref()
@@ -4231,10 +4238,10 @@ mod ambient_process_policy_tests {
         for (source, operation) in [
             ("^tool &\n", "background process execution"),
             (
-                "let value = env('OPAAL_POLICY_SECRET')\n",
+                "let value = @env('OPAAL_POLICY_SECRET')\n",
                 "environment read",
             ),
-            ("let files = glob('*')\n", "filesystem read"),
+            ("let files = @glob('*')\n", "filesystem read"),
         ] {
             let probe = CountingExecutableProbe::accepting();
             let (platform, calls) = CountingPlatform::full();
@@ -4287,15 +4294,15 @@ mod ambient_process_policy_tests {
     fn ambient_process_policy_reaches_argument_expansion_but_never_process_spawn() {
         for (source, operation) in [
             (
-                "^tool \"{env('OPAAL_POLICY_SECRET')}\"\n",
+                "^tool \"{@env('OPAAL_POLICY_SECRET')}\"\n",
                 "environment read",
             ),
             (
-                "^tool ...{[env('OPAAL_POLICY_SECRET')]}\n",
+                "^tool ...{[@env('OPAAL_POLICY_SECRET')]}\n",
                 "environment read",
             ),
             (
-                "^tool > \"{env('OPAAL_POLICY_SECRET')}\"\n",
+                "^tool > \"{@env('OPAAL_POLICY_SECRET')}\"\n",
                 "environment read",
             ),
             (
@@ -4567,7 +4574,7 @@ mod interactive_retention_tests {
             ModuleCanonicalizer, ModulePathError, ModuleSourceError, ModuleSourceLoader,
         };
         use opaal_syntax::{SourceFile, SourceId};
-        struct Modules;
+        struct Modules(&'static [u8]);
         impl ModuleCanonicalizer for Modules {
             fn canonicalize(
                 &self,
@@ -4579,11 +4586,34 @@ mod interactive_retention_tests {
         impl ModuleSourceLoader for Modules {
             fn load(&self, module: &crate::module::ModuleId) -> Result<Vec<u8>, ModuleSourceError> {
                 assert_eq!(module.path(), Path::new("/work/model.opaal"));
-                Ok(b"export { code }\nlet code = -7\nexport def identity(value: Int) -> Int {return value}\n".to_vec())
+                Ok(self.0.to_vec())
             }
         }
-        let sources = Modules;
         let mut session = Session::new("/work", Environment::new(), SessionOptions::default());
+        let argv_source = Modules(b"export def argv() -> List[String] { return @args }\n");
+        let error = session
+            .submit_with_source_loader(
+                "cell",
+                "import './model.opaal' as model",
+                &argv_source,
+                &argv_source,
+                &PosixPlatform,
+                &FakePlatform::full(),
+                &FakeClock::new(),
+                &mut Vec::new(),
+            )
+            .unwrap_err();
+        assert!(error.render().contains("model.opaal:1:"), "{error:?}");
+        assert!(
+            error
+                .render()
+                .contains("`@args` is available only in the invoked script root"),
+            "{error:?}"
+        );
+
+        let sources = Modules(
+            b"export { code }\nlet code = @int(-7.5)\nexport def identity(value: Int) -> Int {return value}\n",
+        );
         let submit = |session: &mut Session, sources: &Modules, text: &str| {
             session
                 .submit_with_source_loader(

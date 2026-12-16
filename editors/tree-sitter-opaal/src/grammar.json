@@ -4605,10 +4605,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "dynamic_reference"
-        },
-        {
-          "type": "SYMBOL",
           "name": "_non_name_atom"
         },
         {
@@ -4628,6 +4624,14 @@
         {
           "type": "SYMBOL",
           "name": "_literal"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "builtin_reference"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "invalid_builtin_reference"
         },
         {
           "type": "SYMBOL",
@@ -4681,9 +4685,23 @@
         }
       ]
     },
-    "dynamic_reference": {
-      "type": "STRING",
-      "value": "status"
+    "builtin_reference": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "@[a-zA-Z_][a-zA-Z_0-9]*"
+      }
+    },
+    "invalid_builtin_reference": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": -1,
+        "content": {
+          "type": "PATTERN",
+          "value": "@[^ \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\,:.!+*/%=\\x00-]*"
+        }
+      }
     },
     "_expression": {
       "type": "CHOICE",
@@ -6528,10 +6546,6 @@
                       },
                       {
                         "type": "SYMBOL",
-                        "name": "dynamic_reference"
-                      },
-                      {
-                        "type": "SYMBOL",
                         "name": "boolean"
                       },
                       {
@@ -6732,10 +6746,6 @@
             {
               "type": "SYMBOL",
               "name": "identifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "dynamic_reference"
             },
             {
               "type": "SYMBOL",
@@ -9051,27 +9061,13 @@
               "type": "FIELD",
               "name": "name",
               "content": {
-                "type": "CHOICE",
-                "members": [
-                  {
-                    "type": "ALIAS",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "identifier"
-                    },
-                    "named": true,
-                    "value": "command_name"
-                  },
-                  {
-                    "type": "ALIAS",
-                    "content": {
-                      "type": "STRING",
-                      "value": "status"
-                    },
-                    "named": true,
-                    "value": "command_name"
-                  }
-                ]
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                },
+                "named": true,
+                "value": "command_name"
               }
             },
             {
@@ -9225,22 +9221,8 @@
         "type": "SEQ",
         "members": [
           {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "identifier"
-              },
-              {
-                "type": "ALIAS",
-                "content": {
-                  "type": "STRING",
-                  "value": "status"
-                },
-                "named": true,
-                "value": "identifier"
-              }
-            ]
+            "type": "SYMBOL",
+            "name": "identifier"
           },
           {
             "type": "ALIAS",
@@ -9429,7 +9411,7 @@
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "[^a-zA-Z_0-9 \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$#+!^\\x00-][^ \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$\\x00]*"
+        "value": "[^a-zA-Z_0-9 \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$#@+!^\\x00-][^ \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$\\x00]*"
       }
     },
     "_compound_command_name": {
@@ -9439,22 +9421,8 @@
           "type": "SEQ",
           "members": [
             {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "identifier"
-                },
-                {
-                  "type": "ALIAS",
-                  "content": {
-                    "type": "STRING",
-                    "value": "status"
-                  },
-                  "named": true,
-                  "value": "identifier"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "identifier"
             },
             {
               "type": "ALIAS",
@@ -9487,22 +9455,8 @@
                     "type": "SEQ",
                     "members": [
                       {
-                        "type": "CHOICE",
-                        "members": [
-                          {
-                            "type": "SYMBOL",
-                            "name": "identifier"
-                          },
-                          {
-                            "type": "ALIAS",
-                            "content": {
-                              "type": "STRING",
-                              "value": "status"
-                            },
-                            "named": true,
-                            "value": "identifier"
-                          }
-                        ]
+                        "type": "SYMBOL",
+                        "name": "identifier"
                       },
                       {
                         "type": "CHOICE",
@@ -9668,6 +9622,15 @@
                 "name": "bare_word"
               },
               {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_at_word"
+                },
+                "named": true,
+                "value": "bare_word"
+              },
+              {
                 "type": "SYMBOL",
                 "name": "bare_escape"
               },
@@ -9811,6 +9774,13 @@
           "type": "PATTERN",
           "value": "[^# \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$\\x00][^ \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\$\\x00]*"
         }
+      }
+    },
+    "_at_word": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "@[^ \\t\\r\\n;|&<>()\\[\\]{}'\"\\\\\\x00]*"
       }
     },
     "_immediate_bare_word": {
@@ -10027,10 +9997,6 @@
     ],
     [
       "_name",
-      "command"
-    ],
-    [
-      "dynamic_reference",
       "command"
     ],
     [

@@ -706,6 +706,8 @@ pub type Expression = AstNode<ExpressionKind>;
 pub enum ExpressionKind {
     Literal(Literal),
     Name(NameReference),
+    /// A prefixed builtin reference. The identifier excludes the leading `@`.
+    Builtin(Identifier),
     Qualified(QualifiedName),
     List(Vec<ListItem>),
     ListComprehension(Box<ListComprehension>),

@@ -1,10 +1,10 @@
 # OPAAL Tree-sitter grammar
 
 This grammar provides syntax trees, highlights, and symbol tags for `.opaal`
-buffers. It targets the syntax available in OPAAL 1.11. Highlighting covers
-the `status` dynamic value, expression intrinsics, built-in types, and built-in
-commands. The OPAAL CLI and language server remain authoritative for
-validation and diagnostics.
+buffers. It targets the syntax available in OPAAL 1.13. Highlighting covers
+prefixed expression builtins such as `@status` and `@int(...)`, built-in types,
+and built-in commands. The OPAAL CLI and language server remain authoritative
+for validation and diagnostics.
 
 Clients can build from `src/parser.c` and `src/scanner.c` with `src` on the
 include path. The parser exports `tree_sitter_opaal` and uses language ABI 14.
@@ -27,6 +27,8 @@ tree-sitter test --lib-path "$build_dir/opaal.so" --lang-name opaal
 tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../examples/repository-check/*.opaal
 tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/highlights.scm ../../examples/repository-check/tasks.opaal
 tree-sitter query --lib-path "$build_dir/opaal.so" --lang-name opaal queries/tags.scm ../../examples/repository-check/tasks.opaal
+tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../tests/opaal-foundation/language/explicit-builtins/*.opaal
+tree-sitter parse --lib-path "$build_dir/opaal.so" --lang-name opaal --quiet ../../tests/golden/source-formatting/explicit-builtins/standalone.opaal
 ```
 
 The corpus checks tree structure for valid source and recovery around syntax

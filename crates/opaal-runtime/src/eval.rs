@@ -38,7 +38,7 @@ pub(crate) mod shape;
 mod string_operations;
 
 use crate::glob::{DEFAULT_GLOB_ENTRY_LIMIT, GlobPattern};
-use crate::intrinsic::{DynamicBinding, ExpressionIntrinsic};
+use crate::intrinsic::{Builtin, ExpressionIntrinsic};
 use crate::module::{ActionId, ModuleId, ResolvedTypeParameter, RuntimeBindingTypes, ValueType};
 use crate::operation::{self, OperationError};
 use crate::operational::ModuleError as OperationalModuleError;
@@ -386,6 +386,8 @@ pub enum RuntimeErrorKind {
     Operation(OperationError),
     /// A lexical-scope failure raised by a binding, read, or assignment.
     Scope(ScopeError),
+    /// A builtin reference or obsolete builtin spelling is invalid here.
+    Builtin { message: String },
     /// An `if`/`while` condition that did not evaluate to `Bool` or `Status`.
     ConditionNotBool { actual: &'static str },
     /// An operand of unary `!` that did not evaluate to `Bool`.
@@ -671,7 +673,7 @@ impl RuntimeErrorKind {
         match self {
             Self::Transported { category, .. } => *category,
             Self::UserThrown { .. } => ErrorCategory::User,
-            Self::Scope(_) => ErrorCategory::Name,
+            Self::Scope(_) | Self::Builtin { .. } => ErrorCategory::Name,
             Self::Operation(_) => ErrorCategory::Operation,
             Self::ThrowValueNotErrorOrString { .. }
             | Self::ConditionNotBool { .. }
@@ -796,6 +798,7 @@ impl fmt::Display for RuntimeErrorKind {
             }
             Self::Operation(error) => error.fmt(formatter),
             Self::Scope(error) => error.fmt(formatter),
+            Self::Builtin { message } => formatter.write_str(message),
             Self::ConditionNotBool { actual } => {
                 write!(
                     formatter,
@@ -1834,6 +1837,10 @@ pub(crate) trait EvaluationHost {
     fn current_status(&self) -> Option<&Status>;
     fn policy(&self) -> EvaluationPolicy;
     fn resolves_bare_commands(&self) -> bool {
+        false
+    }
+
+    fn has_bare_command(&self, _name: &str) -> bool {
         false
     }
 
@@ -3077,10 +3084,13 @@ impl Evaluator<'_, '_> {
             return None;
         };
         self.standalone_pipeline_name(pipeline)
-            .and_then(|(name, span)| {
-                (scope.get(&name).is_some() || DynamicBinding::lookup(&name).is_some())
-                    .then_some((name, span))
-            })
+            .and_then(|(name, span)| self.is_bare_value(&name, scope).then_some((name, span)))
+    }
+
+    fn is_bare_value(&self, name: &str, scope: &ScopeStack) -> bool {
+        scope.get(name).is_some()
+            || (Builtin::legacy_value(name, scope.script_arguments().is_some()).is_some()
+                && !self.host.has_bare_command(name))
     }
 
     fn standalone_pipeline_name(&self, pipeline: &Pipeline) -> Option<(String, Span)> {
@@ -3159,7 +3169,6 @@ impl Evaluator<'_, '_> {
             return Ok(());
         }
         let name = self.text(declaration.name.span()).to_owned();
-        self.ensure_lexical_name(&name, declaration.name.span())?;
         let hint = value_type
             .is_none()
             .then(|| self.binding_value_type(&declaration.value, &value, scope))
@@ -3182,12 +3191,7 @@ impl Evaluator<'_, '_> {
 
     fn assignment(&mut self, assignment: &Assignment, scope: &mut ScopeStack) -> Eval<()> {
         let name = self.text(assignment.target.name.span()).to_owned();
-        if DynamicBinding::lookup(&name).is_some() {
-            return Err(self.error(
-                RuntimeErrorKind::Scope(ScopeError::ImmutableBinding(name.clone())),
-                assignment.target.span,
-            ));
-        }
+        self.check_legacy_assignment(&name, scope, assignment.target.span)?;
         let value = self.expression(&assignment.value, scope)?;
         let hint = self.binding_value_type(&assignment.value, &value, scope);
         scope.assign_admitted(&name, value).map_err(|error| {
@@ -3212,10 +3216,8 @@ impl Evaluator<'_, '_> {
         let root_span = assignment.target.span;
         self.check_cancel(root_span)?;
         let name = self.text(assignment.target.name.span()).to_owned();
+        self.check_legacy_assignment(&name, scope, root_span)?;
         match scope.mutability(&name) {
-            _ if DynamicBinding::lookup(&name).is_some() => {
-                return Err(self.binding_error(ScopeError::ImmutableBinding(name), root_span));
-            }
             None => return Err(self.binding_error(ScopeError::UnknownBinding(name), root_span)),
             Some(BindingMutability::Immutable) => {
                 return Err(self.binding_error(ScopeError::ImmutableBinding(name), root_span));
@@ -3404,12 +3406,6 @@ impl Evaluator<'_, '_> {
         {
             return Err(self.unsupported("for loop item pattern", binding_span));
         }
-        if let Pattern::Binding(binding) = statement.binding {
-            self.ensure_lexical_name(self.text(binding.span()), binding.span())?;
-        }
-        if let Some(index) = statement.index {
-            self.ensure_lexical_name(self.text(index.span()), index.span())?;
-        }
         let iterable = self.expression(&statement.iterable, scope)?;
         let boundary = statement.iterable.span();
         let legacy = statement.index.is_none() && matches!(statement.binding, Pattern::Binding(_));
@@ -3569,7 +3565,6 @@ impl Evaluator<'_, '_> {
                 self.host.restore_language_state(host_checkpoint);
 
                 let name = self.text(statement.catch_binding.span()).to_owned();
-                self.ensure_lexical_name(&name, statement.catch_binding.span())?;
                 scope.push();
                 let outcome = (|| {
                     scope
@@ -3660,7 +3655,6 @@ impl Evaluator<'_, '_> {
             }
             Pattern::Binding(identifier) => {
                 let span = identifier.span();
-                self.ensure_lexical_name(self.text(span), span)?;
                 // A loop binds the item even when an inferred type no longer describes it.
                 let expected_type = if meter_type_checks
                     && let Some(expected) = expected_type
@@ -3737,7 +3731,6 @@ impl Evaluator<'_, '_> {
                         );
                     }
                     let name = self.text(rest.span());
-                    self.ensure_lexical_name(name, rest.span())?;
                     let rest_type = match expected_type {
                         Some(ValueType::List(element)) => Some(ValueType::List(element.clone())),
                         _ => None,
@@ -4021,11 +4014,16 @@ impl Evaluator<'_, '_> {
         expected: Option<&ValueType>,
     ) -> Eval<Value> {
         if let Some((name, name_span)) = self.standalone_pipeline_name(pipeline)
-            && (scope.get(&name).is_some()
-                || DynamicBinding::lookup(&name).is_some()
-                || !self.host.resolves_bare_commands())
+            && (self.is_bare_value(&name, scope) || !self.host.resolves_bare_commands())
         {
             return self.binding_value(&name, scope, name_span);
+        }
+        for stage in pipeline.stages() {
+            if let StageKind::Expression(expression) = stage.kind()
+                && let Some(message) = Builtin::unknown_stage_message(&self.source, expression)
+            {
+                return Err(self.error(RuntimeErrorKind::Builtin { message }, expression.span()));
+            }
         }
         if let [stage] = pipeline.stages()
             && let StageKind::Expression(expression) = stage.kind()
@@ -4156,6 +4154,19 @@ impl Evaluator<'_, '_> {
                 }
                 self.binding_value(name, scope, span)
             }
+            ExpressionKind::Builtin(_) => match self.resolve_builtin(expression, scope, false)? {
+                Builtin::Status => Ok(self
+                    .host
+                    .current_status()
+                    .cloned()
+                    .map(Value::Status)
+                    .unwrap_or(Value::Null)),
+                Builtin::Args => Ok(scope
+                    .script_arguments()
+                    .expect("script input is available")
+                    .clone()),
+                Builtin::Intrinsic(_) => unreachable!("intrinsic reads are rejected"),
+            },
             ExpressionKind::Qualified(name) => {
                 let binding = name
                     .segments
@@ -4185,6 +4196,9 @@ impl Evaluator<'_, '_> {
                 let mut pairs = Vec::with_capacity(entries.len());
                 for entry in entries {
                     let key = self.record_key(&entry.key, scope)?;
+                    if let RecordKey::Identifier(field) = &entry.key {
+                        self.check_legacy_shorthand(field.span(), &entry.value, scope)?;
+                    }
                     let value = self.expression(&entry.value, scope)?;
                     pairs.push((key, value));
                 }
@@ -4304,6 +4318,9 @@ impl Evaluator<'_, '_> {
     ) -> Option<ValueType> {
         if let Some(value_type) = self.retained_expression_type(expression) {
             return Some(value_type);
+        }
+        if Builtin::at(&self.source, expression) == Some(Builtin::Args) {
+            return Builtin::Args.value_type();
         }
         let name = crate::module::value_name_span(expression).map(|span| self.text(span));
         if matches!(value, Value::List(_) | Value::Tuple(_)) {
@@ -4445,6 +4462,7 @@ impl Evaluator<'_, '_> {
         }
         let mut evaluated = BTreeMap::new();
         for field in &record.fields {
+            self.check_legacy_shorthand(field.name.span(), &field.value, scope)?;
             let name = self.text(field.name.span()).to_owned();
             let expected = nominal
                 .fields()
@@ -4924,34 +4942,74 @@ impl Evaluator<'_, '_> {
         self.error(RuntimeErrorKind::Operation(error), span)
     }
 
-    fn ensure_lexical_name(&self, name: &str, span: Span) -> Eval<()> {
-        if DynamicBinding::lookup(name).is_some() {
-            Err(self.error(
-                RuntimeErrorKind::Scope(ScopeError::ReservedBinding(name.to_owned())),
-                span,
-            ))
-        } else {
-            Ok(())
-        }
+    fn resolve_builtin(
+        &self,
+        expression: &Expression,
+        scope: &ScopeStack,
+        called: bool,
+    ) -> Eval<Builtin> {
+        Builtin::resolve_use(
+            &self.source,
+            expression,
+            called,
+            scope.script_arguments().is_some(),
+        )
+        .map_err(|message| self.error(RuntimeErrorKind::Builtin { message }, expression.span()))
     }
 
     fn binding_value(&self, name: &str, scope: &ScopeStack, span: Span) -> Eval<Value> {
-        if let Some(dynamic) = DynamicBinding::lookup(name) {
-            return Ok(match dynamic {
-                DynamicBinding::CurrentStatus => self
-                    .host
-                    .current_status()
-                    .cloned()
-                    .map(Value::Status)
-                    .unwrap_or(Value::Null),
-            });
+        if let Some(value) = scope.get(name) {
+            return Ok(value.clone());
         }
-        scope.get(name).cloned().ok_or_else(|| {
-            self.error(
-                RuntimeErrorKind::Scope(ScopeError::UnknownBinding(name.to_owned())),
+        if let Some(builtin) = Builtin::legacy_value(name, scope.script_arguments().is_some()) {
+            return Err(self.error(
+                RuntimeErrorKind::Builtin {
+                    message: builtin.legacy_message(name, false, false),
+                },
                 span,
-            )
-        })
+            ));
+        }
+        Err(self.binding_error(ScopeError::UnknownBinding(name.to_owned()), span))
+    }
+
+    fn check_legacy_shorthand(
+        &self,
+        field: Span,
+        value: &Expression,
+        scope: &ScopeStack,
+    ) -> Eval<()> {
+        let name = self.text(field);
+        if field == value.span()
+            && matches!(value.kind(), ExpressionKind::Name(_))
+            && scope.get(name).is_none()
+            && self
+                .binding_types
+                .selected_entity_at(self.source.id(), name, field.start())
+                .is_none()
+            && let Some(builtin) = Builtin::legacy_value(name, scope.script_arguments().is_some())
+        {
+            return Err(self.error(
+                RuntimeErrorKind::Builtin {
+                    message: builtin.legacy_message(name, false, true),
+                },
+                field,
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_legacy_assignment(&self, name: &str, scope: &ScopeStack, span: Span) -> Eval<()> {
+        if scope.get(name).is_none()
+            && let Some(builtin) = Builtin::legacy_value(name, scope.script_arguments().is_some())
+        {
+            return Err(self.error(
+                RuntimeErrorKind::Builtin {
+                    message: builtin.legacy_assignment_message(),
+                },
+                span,
+            ));
+        }
+        Ok(())
     }
 
     fn function_definition(
@@ -4960,7 +5018,6 @@ impl Evaluator<'_, '_> {
         scope: &mut ScopeStack,
     ) -> Eval<()> {
         let name: Arc<str> = Arc::from(self.text(definition.name.span()));
-        self.ensure_lexical_name(&name, definition.name.span())?;
         let signature = self
             .binding_types
             .function_signature(self.source.id(), definition.name.span())
@@ -5040,7 +5097,6 @@ impl Evaluator<'_, '_> {
         let mut resolved = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             let name = self.text(parameter.name.span());
-            self.ensure_lexical_name(name, parameter.name.span())?;
             if resolved
                 .iter()
                 .any(|existing: &CallableParameter| existing.name.as_ref() == name)
@@ -5689,6 +5745,15 @@ impl Evaluator<'_, '_> {
         // Cancellation is polled before entering any call.
         self.check_cancel(span)?;
 
+        if let Some(span) = Builtin::intrinsic_type_arguments(&self.source, call) {
+            return Err(self.error(
+                RuntimeErrorKind::Builtin {
+                    message: Builtin::TYPE_ARGUMENT_ERROR.to_owned(),
+                },
+                span,
+            ));
+        }
+
         if let ExpressionKind::Qualified(name) = call.callee.kind()
             && let Some(value) = self.variant_value(name, call, scope, span, expected_result)?
         {
@@ -5891,68 +5956,28 @@ impl Evaluator<'_, '_> {
             }
         }
 
+        if matches!(call.callee.kind(), ExpressionKind::Builtin(_)) {
+            let Builtin::Intrinsic(intrinsic) = self.resolve_builtin(&call.callee, scope, true)?
+            else {
+                unreachable!("only intrinsics can be called directly");
+            };
+            return self.call_intrinsic(intrinsic, call, scope, span);
+        }
         if let ExpressionKind::Name(reference) = call.callee.kind() {
             let name = self.text(reference.name.span());
             if let Some(intrinsic) = ExpressionIntrinsic::lookup(name)
                 && scope.get(name).is_none()
             {
-                if call.arguments.len() != intrinsic.arity() {
-                    return Err(self.error(
-                        RuntimeErrorKind::ArityMismatch {
-                            expected: intrinsic.arity(),
-                            actual: call.arguments.len(),
-                        },
-                        span,
-                    ));
-                }
-                let argument = self.expression(&call.arguments[0], scope)?;
-                match intrinsic {
-                    ExpressionIntrinsic::Env => {
-                        if !self.host.policy().permits_environment_read() {
-                            return Err(Abort::Refused(Refusal::new(
-                                RefusalReason::Unsupported,
-                                "environment read",
-                                span,
-                            )));
-                        }
-                        let Value::String(name) = argument else {
-                            return Err(self.operation(
-                                OperationError::UnsupportedOperands {
-                                    operator: "env",
-                                    operands: vec![argument.family_name()],
-                                },
-                                call.arguments[0].span(),
-                            ));
-                        };
-                        let value = self
-                            .host
-                            .environment()
-                            .get(name.as_ref())
-                            .map(OsStr::to_os_string);
-                        return value
-                            .map_or(Ok(Value::Null), |value| {
-                                value.into_string().map(Value::string).map_err(|_| {
-                                    self.error(
-                                        RuntimeErrorKind::EnvironmentValueNotUtf8 {
-                                            name: name.to_string(),
-                                        },
-                                        span,
-                                    )
-                                })
-                            })
-                            .map(|value| (value, intrinsic.result_type()));
-                    }
-                    ExpressionIntrinsic::Glob => {
-                        return self
-                            .glob(&argument, span)
-                            .map(|value| (value, intrinsic.result_type()));
-                    }
-                    ExpressionIntrinsic::Float | ExpressionIntrinsic::Int => {}
-                }
-                return intrinsic
-                    .invoke(&argument)
-                    .map(|value| (value, intrinsic.result_type()))
-                    .map_err(|error| self.operation(error, span));
+                return Err(self.error(
+                    RuntimeErrorKind::Builtin {
+                        message: Builtin::Intrinsic(intrinsic).legacy_message(
+                            name,
+                            !call.type_arguments.is_empty(),
+                            false,
+                        ),
+                    },
+                    reference.name.span(),
+                ));
             }
         }
 
@@ -6688,6 +6713,72 @@ impl Evaluator<'_, '_> {
         Ok(result.value)
     }
 
+    fn call_intrinsic(
+        &mut self,
+        intrinsic: ExpressionIntrinsic,
+        call: &CallExpression,
+        scope: &mut ScopeStack,
+        span: Span,
+    ) -> Eval<(Value, ValueType)> {
+        if call.arguments.len() != intrinsic.arity() {
+            return Err(self.error(
+                RuntimeErrorKind::ArityMismatch {
+                    expected: intrinsic.arity(),
+                    actual: call.arguments.len(),
+                },
+                span,
+            ));
+        }
+        let argument = self.expression(&call.arguments[0], scope)?;
+        match intrinsic {
+            ExpressionIntrinsic::Env => {
+                if !self.host.policy().permits_environment_read() {
+                    return Err(Abort::Refused(Refusal::new(
+                        RefusalReason::Unsupported,
+                        "environment read",
+                        span,
+                    )));
+                }
+                let Value::String(name) = argument else {
+                    return Err(self.operation(
+                        OperationError::UnsupportedOperands {
+                            operator: "env",
+                            operands: vec![argument.family_name()],
+                        },
+                        call.arguments[0].span(),
+                    ));
+                };
+                let value = self
+                    .host
+                    .environment()
+                    .get(name.as_ref())
+                    .map(OsStr::to_os_string);
+                return value
+                    .map_or(Ok(Value::Null), |value| {
+                        value.into_string().map(Value::string).map_err(|_| {
+                            self.error(
+                                RuntimeErrorKind::EnvironmentValueNotUtf8 {
+                                    name: name.to_string(),
+                                },
+                                span,
+                            )
+                        })
+                    })
+                    .map(|value| (value, intrinsic.result_type()));
+            }
+            ExpressionIntrinsic::Glob => {
+                return self
+                    .glob(&argument, span)
+                    .map(|value| (value, intrinsic.result_type()));
+            }
+            ExpressionIntrinsic::Float | ExpressionIntrinsic::Int => {}
+        }
+        intrinsic
+            .invoke(&argument)
+            .map(|value| (value, intrinsic.result_type()))
+            .map_err(|error| self.operation(error, span))
+    }
+
     /// Resolves a callee. A bare name resolves in scope; any other form is an
     /// ordinary expression.
     fn callee_value(&mut self, callee: &Expression, scope: &mut ScopeStack) -> Eval<Value> {
@@ -7391,7 +7482,7 @@ fn find_callable_in_expression(
                 .find_map(|part| find_callable_in_word_part(part, snapshot)),
             _ => None,
         },
-        ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => None,
+        ExpressionKind::Name(_) | ExpressionKind::Builtin(_) | ExpressionKind::Qualified(_) => None,
         ExpressionKind::Tuple(tuple) => tuple
             .elements
             .iter()
@@ -7817,7 +7908,7 @@ mod tests {
         let source = Arc::new(SourceFile::new(
             SourceId::new(1),
             "glob.opaal",
-            "glob('*.opaal')",
+            "@glob('*.opaal')",
         ));
         let script = match parse_opaal(&source) {
             ParseOutcome::Complete(script) => script,
@@ -7879,7 +7970,7 @@ mod tests {
         let source = SourceFile::new(
             SourceId::new(1),
             "ambient-closure.opaal",
-            "{|value| env('OPAAL_POLICY_SECRET')}",
+            "{|value| @env('OPAAL_POLICY_SECRET')}",
         );
         let ParseOutcome::Complete(script) = parse_opaal(&source) else {
             panic!("ambient closure fixture must parse");
@@ -7941,7 +8032,7 @@ mod tests {
     fn ambient_process_policy_refuses_nested_host_routes_before_their_boundaries() {
         for (source, operation) in [
             (
-                "let read = {|value| glob('*')}\nread(null)\n",
+                "let read = {|value| @glob('*')}\nread(null)\n",
                 "filesystem read",
             ),
             (
@@ -8040,7 +8131,11 @@ mod tests {
 
     #[test]
     fn glob_entry_limit_fails_before_a_partial_batch_can_escape() {
-        let source = Arc::new(SourceFile::new(SourceId::new(1), "glob.opaal", "glob('*')"));
+        let source = Arc::new(SourceFile::new(
+            SourceId::new(1),
+            "glob.opaal",
+            "@glob('*')",
+        ));
         let span = source.span(0..source.text().len()).unwrap();
         let advances = Arc::new(AtomicUsize::new(0));
         let mut host = DirectoryHost {

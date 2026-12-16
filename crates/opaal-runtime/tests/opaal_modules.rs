@@ -261,12 +261,11 @@ fn selected_exports_keep_original_value_function_and_nominal_identity() {
 }
 
 #[test]
-fn member_imports_reject_missing_private_duplicate_and_reserved_names() {
+fn member_imports_reject_missing_private_and_duplicate_names() {
     for text in [
         "import './model.opaal'::{private}\n",
         "import './model.opaal'::{missing}\n",
         "import './model.opaal'::{value, value}\n",
-        "import './model.opaal'::{value as status}\n",
         "import './model.opaal'::{value}\nlet value = 2\n",
         "import './model.opaal'::{value as model}\nimport './model.opaal' as model\n",
     ] {

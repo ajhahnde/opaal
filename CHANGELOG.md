@@ -4,6 +4,16 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Expression builtins require an `@` prefix. Use `@status`, `@args`,
+  `@env(...)`, `@float(...)`, `@glob(...)`, and `@int(...)`. The old
+  spellings are available for lexical declarations. Source checks offer
+  migration guidance for former implicit uses.
+- The Rust syntax API adds `TokenKind::AtWord` and `ExpressionKind::Builtin`.
+  Exhaustive matches on `ModuleNameError` and `SemanticHover` also need
+  arms for the new builtin diagnostic and script-arguments hover variants.
+
 ## [1.12.0]
 
 ### Added

@@ -25,7 +25,10 @@ pub use formatter::{FormatOutcome, format_source_opaal};
 pub use lexer::{
     Delimiter, InvalidTokenKind, Keyword, NumberKind, Operator, Token, TokenKind, lex_opaal,
 };
-pub use parser::{ControlledParseOutcome, ParseOutcome, parse_opaal, parse_opaal_with_control};
+pub use parser::{
+    ControlledParseOutcome, ParseOutcome, builtin_expression_spans, parse_opaal,
+    parse_opaal_with_control,
+};
 pub use source::{
     LineColumn, LineIndex, PositionEncoding, PositionError, SourceFile, SourceId, Span, SpanError,
     TextPosition, TextRange,

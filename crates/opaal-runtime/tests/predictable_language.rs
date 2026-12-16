@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use opaal_platform::FakePlatform;
 use opaal_runtime::builtin::standard_registry;
+use opaal_runtime::command::{CommandLifecycle, CommandNamespaceEntry, CommandRegistry};
 use opaal_runtime::eval::FakeClock;
 use opaal_runtime::module::{
     AnalysisControl, AnalysisLimitKind, AnalysisLimits, ModuleAnalysisOutcome, ModuleCanonicalizer,
@@ -17,7 +18,7 @@ use opaal_runtime::plan::SessionOptions;
 use opaal_runtime::resolve::ExecutableProbe;
 use opaal_runtime::script::execute_module_program;
 use opaal_runtime::session::Session;
-use opaal_runtime::{Environment, Value};
+use opaal_runtime::{Environment, ScopeStack, Value};
 
 struct OneModule {
     source: Vec<u8>,
@@ -53,6 +54,67 @@ impl ExecutableProbe for CountingExecutableProbe {
         self.calls.fetch_add(1, Ordering::SeqCst);
         true
     }
+}
+
+#[test]
+fn escaped_at_command_reaches_registered_command_admission() {
+    let standard = standard_registry();
+    let registry = CommandRegistry::try_from_entries(
+        1,
+        [
+            CommandNamespaceEntry::core(
+                standard.lookup("pwd").unwrap().clone(),
+                CommandLifecycle::introduced(1),
+            ),
+            CommandNamespaceEntry::alias("@release", "pwd", CommandLifecycle::introduced(1)),
+            CommandNamespaceEntry::alias("status", "pwd", CommandLifecycle::introduced(1)),
+        ],
+    )
+    .unwrap();
+    let mut session = Session::with_scope_and_registry(
+        ScopeStack::new(),
+        Path::new("/predictable"),
+        Environment::new(),
+        SessionOptions::default(),
+        registry.clone(),
+    );
+    let source = OneModule {
+        source: b"\\@release\nstatus\n".to_vec(),
+    };
+    let report = ModuleProgramLoader::new(&source, &source)
+        .analyze_with_commands(Path::new("/predictable/builtins.opaal"), &registry);
+    assert!(report.issues().is_empty(), "{:?}", report.issues());
+    let probe = CountingExecutableProbe::default();
+    let mut output = Vec::new();
+    for command in ["\\@release", "status"] {
+        let outcome = session
+            .submit(
+                "builtins.opaal",
+                command,
+                &probe,
+                &FakePlatform::full(),
+                &FakeClock::new(),
+                &mut output,
+            )
+            .unwrap();
+        assert!(
+            matches!(outcome, opaal_runtime::session::SubmitOutcome::Refused(_)),
+            "{command}: {outcome:?}"
+        );
+    }
+    let result = session.submit(
+        "builtins.opaal",
+        "@release",
+        &probe,
+        &FakePlatform::full(),
+        &FakeClock::new(),
+        &mut output,
+    );
+    let result = result.unwrap_err();
+    assert!(result.render().contains("unknown builtin `@release`"));
+    assert!(result.render().contains("Use `^@release`"));
+    assert!(output.is_empty());
+    assert_eq!(probe.calls.load(Ordering::SeqCst), 0);
 }
 
 fn checked_value(case: &str, source: &str) -> Value {
@@ -951,7 +1013,7 @@ fn implicit_function_results_are_checked_across_block_forms() {
 #[test]
 fn command_spread_evaluates_against_the_session_environment() {
     let source = OneModule {
-        source: b"which ...{[env(\"TARGET\")]}\n".to_vec(),
+        source: b"which ...{[@env(\"TARGET\")]}\n".to_vec(),
     };
     let registry = standard_registry();
     let report = ModuleProgramLoader::new(&source, &source)
@@ -976,7 +1038,7 @@ fn command_spread_evaluates_against_the_session_environment() {
     session
         .submit(
             "interactive",
-            "which ...{[env(\"TARGET\")]}\n",
+            "which ...{[@env(\"TARGET\")]}\n",
             &probe,
             &platform,
             &FakeClock::new(),

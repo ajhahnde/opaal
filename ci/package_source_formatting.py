@@ -10,6 +10,7 @@ else:
     from package_data_processing import ROOT, package_examples
 
 FIXTURES = "tests/golden/source-formatting"
+BUILTIN_FIXTURES = ("floor.opaal.toml", "legacy.opaal", "project-tasks.opaal", "standalone.opaal")
 MEMBER_IMPORT_FIXTURES = (
     "before.opaal", "after.opaal", "alternate.opaal", "model.opaal", "facade.opaal",
     "local-main.opaal", "io-allowed.opaal", "io-pure.opaal", "missing.opaal", "private.opaal",
@@ -169,6 +170,10 @@ def main() -> None:
               if name.startswith("list-string-slicing/")}
     if slices != set(SLICE_FIXTURES):
         raise ValueError("List and String slice fixture census differs from the committed source")
+    builtins = {name.removeprefix("explicit-builtins/") for name in names
+                if name.startswith("explicit-builtins/")}
+    if builtins != set(BUILTIN_FIXTURES):
+        raise ValueError("Expression builtin fixture census differs from the committed source")
     archive = package_examples(ROOT, names, source, directory=FIXTURES, name="source-formatting")
     print(archive.relative_to(ROOT))
 

@@ -1,0 +1,23 @@
+let status = 'local'
+let args = ['local argument']
+def int(value: Float) -> Int
+{
+    return 81
+}
+def capture() -> List[String]
+{
+    return @args
+}
+let capture_again = {| | -> List[String] @args}
+let before = @status
+let local = @int(3.9)
+if before != null { throw 'expected initial null' }
+if status != 'local' { throw 'unexpected lexical status' }
+if args[0] != 'local argument' { throw 'unexpected lexical args' }
+if int(3.9) != 81 { throw 'unexpected lexical call' }
+if capture() != @args || capture_again() != @args { throw 'unexpected captured args' }
+^printf '%s\n' {local} @release user@example.com
+^printf '%s\n' ...{@args}
+^sh -c 'exit 7'
+let latest = @status
+^printf '%s\n' {latest.code}

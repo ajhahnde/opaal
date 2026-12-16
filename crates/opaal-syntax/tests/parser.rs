@@ -3,10 +3,188 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use opaal_syntax::{
-    BinaryOperator, CommandItemKind, ControlledParseOutcome, Expression, ExpressionKind,
-    ParseOutcome, Pattern, SourceFile, SourceId, StageKind, StatementKind, parse_opaal,
-    parse_opaal_with_control,
+    BinaryOperator, CommandHeadKind, CommandItemKind, ControlledParseOutcome, Expression,
+    ExpressionKind, IncompleteReason, ParseOutcome, Pattern, RedirectionKind, SourceFile, SourceId,
+    StageKind, StatementKind, WordPartKind, parse_opaal, parse_opaal_with_control,
 };
+
+#[test]
+fn builtin_atoms_and_literal_command_words_keep_distinct_source_spans() {
+    let text = include_str!(
+        "../../../tests/opaal-foundation/language/explicit-builtins/word-boundaries.opaal"
+    );
+    let parsed = complete(text);
+    let [member, call, command, escaped, pipeline] = parsed.statements() else {
+        panic!("expected five statements");
+    };
+    let StatementKind::Declaration(member) = member.kind() else {
+        panic!("expected member declaration");
+    };
+    let ExpressionKind::Member(member) = member.value.kind() else {
+        panic!("expected member access on builtin");
+    };
+    assert_builtin(text, &member.target, "@status");
+
+    let StatementKind::Declaration(call) = call.kind() else {
+        panic!("expected call declaration");
+    };
+    let ExpressionKind::Call(call) = call.value.kind() else {
+        panic!("expected direct builtin callee");
+    };
+    assert_builtin(text, &call.callee, "@int");
+
+    let StatementKind::Job(command) = command.kind() else {
+        panic!("expected forced command job");
+    };
+    let StageKind::Command(command) = command.chain.or_terms()[0].and_terms()[0].stages()[0].kind()
+    else {
+        panic!("expected forced command stage");
+    };
+    assert_eq!(command.head.kind(), CommandHeadKind::ForcedExternal);
+    assert_eq!(source_text(text, command.head.word().span()), "@release");
+    for (item, expected) in command.items[..5].iter().zip([
+        "@status",
+        "@release",
+        "user@example.com",
+        "pre-@ifé+post",
+        "@1#tag",
+    ]) {
+        let CommandItemKind::Word(word) = item.kind() else {
+            panic!("expected literal command word");
+        };
+        assert!(matches!(word.parts(), [part] if *part.kind() == WordPartKind::Bare));
+        assert_eq!(source_text(text, word.span()), expected);
+    }
+    let [single, double, escape, unquoted, quoted, spread, redirect] = &command.items[5..] else {
+        panic!("expected quoted, escaped, interpolation, spread and redirect items");
+    };
+    for (item, expected) in [
+        (single, "'@args'"),
+        (double, "\"@float\""),
+        (escape, "\\@glob"),
+    ] {
+        let CommandItemKind::Word(word) = item.kind() else {
+            panic!("expected literal command word");
+        };
+        assert_eq!(source_text(text, word.span()), expected);
+    }
+    let CommandItemKind::Word(unquoted) = unquoted.kind() else {
+        panic!("expected unquoted interpolation");
+    };
+    let WordPartKind::Interpolation(expression) = unquoted.parts()[1].kind() else {
+        panic!("expected expression between literal word parts");
+    };
+    let ExpressionKind::Call(call) = expression.kind() else {
+        panic!("expected call inside command interpolation");
+    };
+    assert_builtin(text, &call.callee, "@int");
+    let CommandItemKind::Word(quoted) = quoted.kind() else {
+        panic!("expected quoted interpolation");
+    };
+    let WordPartKind::DoubleQuoted(parts) = quoted.parts()[0].kind() else {
+        panic!("expected double-quoted word");
+    };
+    let WordPartKind::Interpolation(expression) = parts[1].kind() else {
+        panic!("expected expression inside double-quoted word");
+    };
+    let ExpressionKind::Member(member) = expression.kind() else {
+        panic!("expected member access inside command interpolation");
+    };
+    assert_builtin(text, &member.target, "@status");
+    let CommandItemKind::Spread(expression) = spread.kind() else {
+        panic!("expected spread operand");
+    };
+    assert_builtin(text, expression, "@args");
+    let CommandItemKind::Redirection(redirect) = redirect.kind() else {
+        panic!("expected output redirection");
+    };
+    let RedirectionKind::File(file) = redirect.kind() else {
+        panic!("expected file target");
+    };
+    assert_eq!(source_text(text, file.target.span()), "@output");
+
+    let StatementKind::Job(escaped) = escaped.kind() else {
+        panic!("expected escaped command job");
+    };
+    let StageKind::Command(escaped) = escaped.chain.or_terms()[0].and_terms()[0].stages()[0].kind()
+    else {
+        panic!("expected escaped command stage");
+    };
+    assert_eq!(escaped.head.kind(), CommandHeadKind::Bare);
+    assert_eq!(source_text(text, escaped.head.word().span()), "\\@release");
+
+    let StatementKind::Job(pipeline) = pipeline.kind() else {
+        panic!("expected pipeline job");
+    };
+    let [head, tail] = pipeline.chain.or_terms()[0].and_terms()[0].stages() else {
+        panic!("expected a two-stage pipeline");
+    };
+    let StageKind::Expression(expression) = head.kind() else {
+        panic!("unforced prefix must start an expression stage");
+    };
+    assert_builtin(text, expression, "@unknown");
+    assert!(matches!(tail.kind(), StageKind::Command(_)));
+}
+
+fn assert_builtin(text: &str, expression: &Expression, spelling: &str) {
+    let ExpressionKind::Builtin(name) = expression.kind() else {
+        panic!("expected builtin expression for {spelling}");
+    };
+    assert_eq!(source_text(text, expression.span()), spelling);
+    assert_eq!(source_text(text, name.span()), &spelling[1..]);
+}
+
+#[test]
+fn malformed_builtin_names_point_at_the_prefix_without_accepting_a_shorter_name() {
+    for text in [
+        "let value = @1",
+        "let value = @if",
+        "let value = @@status",
+        "let value = @statusé",
+        "let value = @ status",
+        "let value = @ # split\nstatus",
+        "let value = @\\\nstatus",
+        "@statusé | ^consume",
+        "echo {@statusé}",
+        "echo \"{  @statusé}\"",
+    ] {
+        let source = SourceFile::new(SourceId::new(898), "prefix.opaal", text);
+        let ParseOutcome::Invalid(diagnostics) = parse_opaal(&source) else {
+            panic!("expected invalid builtin in {text:?}");
+        };
+        assert_eq!(diagnostics[0].code(), "OP1000");
+        assert_eq!(
+            diagnostics[0].labels()[0].span().start(),
+            text.find('@').unwrap()
+        );
+        assert_eq!(source_text(text, diagnostics[0].labels()[0].span()), "@");
+    }
+    for text in ["@", "let value = @", "let value = @\n"] {
+        let source = SourceFile::new(SourceId::new(899), "prefix.opaal", text);
+        let ParseOutcome::Incomplete(incomplete) = parse_opaal(&source) else {
+            panic!("expected incomplete expression in {text:?}");
+        };
+        assert_eq!(incomplete.kind(), IncompleteReason::Expression);
+        assert_eq!(source_text(text, incomplete.span()), "@");
+    }
+    for text in [
+        "let @status = null",
+        "@status = null",
+        "@args[0] = 'changed'",
+        "def @int() {}",
+        "let value: @args = []",
+        "let value = {@status}",
+        "let value = module::@int(1)",
+        "import @status",
+        "export { @status }",
+    ] {
+        let source = SourceFile::new(SourceId::new(899), "prefix.opaal", text);
+        assert!(
+            matches!(parse_opaal(&source), ParseOutcome::Invalid(_)),
+            "{text}"
+        );
+    }
+}
 
 #[test]
 fn inline_exports_keep_declaration_shapes_spans_and_recovery() {

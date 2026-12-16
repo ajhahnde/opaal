@@ -1,0 +1,8 @@
+action verify() -> Int
+{
+    effects {
+    }
+    return @int(@float(5))
+}
+
+task verify = verify

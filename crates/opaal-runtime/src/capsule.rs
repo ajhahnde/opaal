@@ -1041,6 +1041,7 @@ fn decode_type_context(decoder: &mut Decoder<'_>) -> Result<RuntimeTypeContext, 
             decoder.analysis_work_remaining,
         );
         let report = ModuleProgramLoader::new(&retained, &retained)
+            .without_script_arguments()
             .with_source_ids(ids, 0)
             .analyze_with_limits(root.path(), limits);
         decoder.analysis_work_remaining = decoder

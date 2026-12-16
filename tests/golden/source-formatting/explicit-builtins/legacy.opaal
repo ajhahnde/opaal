@@ -1,0 +1,8 @@
+let before = status
+let local = int(3.9)
+if before != null { throw 'expected initial null' }
+^printf '%s\n' {local} @release user@example.com
+^printf '%s\n' ...{args}
+^sh -c 'exit 7'
+let latest = status
+^printf '%s\n' {latest.code}

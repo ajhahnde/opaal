@@ -10,7 +10,7 @@ use opaal_syntax::{
 };
 
 use crate::command::{CommandClassification, CommandRegistry, CommandSignature, NamespaceClass};
-use crate::intrinsic::{DynamicBinding, ExpressionIntrinsic};
+use crate::intrinsic::{Builtin, DynamicBinding, ExpressionIntrinsic};
 use crate::module::{
     DeclaredEffect, FunctionSignature, ModuleEffectSummary, ModuleId, ModuleProgram,
     ModuleReferenceTarget, NominalType, ValueType,
@@ -61,7 +61,7 @@ impl DynamicBindingHover {
     }
 }
 
-/// Hover data for one unshadowed expression intrinsic.
+/// Hover data for one explicit expression intrinsic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntrinsicHover {
     intrinsic: ExpressionIntrinsic,
@@ -314,6 +314,7 @@ pub enum SemanticHover {
     Operation(OperationHover),
     Intrinsic(IntrinsicHover),
     DynamicBinding(DynamicBindingHover),
+    ScriptArguments,
     Binding(BindingHover),
     Function(FunctionHover),
     Command(CommandMetadata),
@@ -504,7 +505,7 @@ impl SemanticQueries<'_> {
             .collect()
     }
 
-    /// Returns visible lexical and unshadowed intrinsic names in exact name order.
+    /// Returns visible lexical names and available builtins in exact name order.
     #[must_use]
     pub fn visible_names(&self, module: &ModuleId, cursor: usize) -> Option<Vec<VisibleName>> {
         let source = self.program.sources().source(module)?;
@@ -551,15 +552,26 @@ impl SemanticQueries<'_> {
             })
             .map(|name| (name.name.clone(), name))
             .collect::<BTreeMap<_, _>>();
-        for intrinsic in ExpressionIntrinsic::ALL {
-            visible
-                .entry(intrinsic.name().to_owned())
-                .or_insert_with(|| VisibleName {
-                    name: intrinsic.name().to_owned(),
-                    kind: NameKind::Intrinsic,
+        for builtin in Builtin::ALL {
+            let kind = match builtin {
+                Builtin::Intrinsic(_) => NameKind::Intrinsic,
+                Builtin::Status => NameKind::DynamicBinding,
+                Builtin::Args if self.program.has_script_arguments(module) => {
+                    NameKind::ScriptArguments
+                }
+                Builtin::Args => continue,
+            };
+            let name = builtin.spelling().to_owned();
+            let value_type = builtin.value_type().unwrap_or(ValueType::Function);
+            visible.insert(
+                name.clone(),
+                VisibleName {
+                    name,
+                    kind,
                     definition: None,
-                    value_type: ValueType::Function,
-                });
+                    value_type,
+                },
+            );
         }
         Some(visible.into_values().collect())
     }
@@ -703,9 +715,22 @@ impl SemanticQueries<'_> {
                 value_type,
             }));
         }
-        self.intrinsic_at(module, offset)
-            .map(|intrinsic| SemanticHover::Intrinsic(IntrinsicHover { intrinsic }))
-            .or_else(|| self.command_at(module, offset).map(SemanticHover::Command))
+        let script = self.program.sources().script(module)?;
+        let source = self.program.sources().source(module)?;
+        if let Some(expression) = CallFinder::new(offset).find_builtin(script.statements())
+            && let Some(builtin) = Builtin::at(source, expression)
+        {
+            return Some(match builtin {
+                Builtin::Intrinsic(intrinsic) => {
+                    SemanticHover::Intrinsic(IntrinsicHover { intrinsic })
+                }
+                Builtin::Status => SemanticHover::DynamicBinding(DynamicBindingHover {
+                    binding: DynamicBinding::CurrentStatus,
+                }),
+                Builtin::Args => SemanticHover::ScriptArguments,
+            });
+        }
+        self.command_at(module, offset).map(SemanticHover::Command)
     }
 
     /// Finds the smallest enclosing resolved function call and active argument.
@@ -765,7 +790,7 @@ impl SemanticQueries<'_> {
         })
     }
 
-    /// Finds the smallest enclosing unshadowed intrinsic call and active argument.
+    /// Finds the smallest enclosing explicit intrinsic call and active argument.
     #[must_use]
     pub fn intrinsic_signature_at(
         &self,
@@ -774,7 +799,10 @@ impl SemanticQueries<'_> {
     ) -> Option<IntrinsicSignatureContext> {
         let script = self.program.sources().script(module)?;
         let (call, call_span) = CallFinder::new(offset).find(script.statements())?;
-        let intrinsic = self.intrinsic_call(module, call, call.callee.span().start())?;
+        let source = self.program.sources().source(module)?;
+        let Builtin::Intrinsic(intrinsic) = Builtin::at(source, &call.callee)? else {
+            return None;
+        };
         let active_parameter = call
             .arguments
             .iter()
@@ -948,34 +976,6 @@ impl SemanticQueries<'_> {
         self.command_metadata(name)
     }
 
-    fn intrinsic_at(&self, module: &ModuleId, offset: usize) -> Option<ExpressionIntrinsic> {
-        let script = self.program.sources().script(module)?;
-        let (call, _) = CallFinder::new(offset).find(script.statements())?;
-        self.intrinsic_call(module, call, offset)
-    }
-
-    fn intrinsic_call(
-        &self,
-        module: &ModuleId,
-        call: &opaal_syntax::CallExpression,
-        offset: usize,
-    ) -> Option<ExpressionIntrinsic> {
-        if !contains(call.callee.span(), offset)
-            || self
-                .program
-                .names()
-                .reference(module, call.callee.span())
-                .is_some()
-        {
-            return None;
-        }
-        let ExpressionKind::Name(reference) = call.callee.kind() else {
-            return None;
-        };
-        let source = self.program.sources().source(module)?;
-        ExpressionIntrinsic::lookup(source.slice(reference.name.span()).ok()?)
-    }
-
     fn command_metadata(&self, name: &str) -> Option<CommandMetadata> {
         match self.commands.classify(name) {
             CommandClassification::Core { signature, .. } => Some(CommandMetadata {
@@ -1039,6 +1039,7 @@ struct CallFinder<'a> {
     best: Option<(&'a opaal_syntax::CallExpression, Span)>,
     best_command: Option<(&'a opaal_syntax::CommandStage, Span)>,
     best_qualified: Option<&'a QualifiedName>,
+    builtin: Option<&'a Expression>,
 }
 
 impl<'a> CallFinder<'a> {
@@ -1048,6 +1049,7 @@ impl<'a> CallFinder<'a> {
             best: None,
             best_command: None,
             best_qualified: None,
+            builtin: None,
         }
     }
 
@@ -1070,6 +1072,11 @@ impl<'a> CallFinder<'a> {
     fn find_qualified(mut self, statements: &'a [Statement]) -> Option<&'a QualifiedName> {
         self.statements(statements);
         self.best_qualified
+    }
+
+    fn find_builtin(mut self, statements: &'a [Statement]) -> Option<&'a Expression> {
+        self.statements(statements);
+        self.builtin
     }
 
     fn statements(&mut self, statements: &'a [Statement]) {
@@ -1212,6 +1219,7 @@ impl<'a> CallFinder<'a> {
         match expression.kind() {
             ExpressionKind::Literal(literal) => self.literal(literal),
             ExpressionKind::Name(_) => {}
+            ExpressionKind::Builtin(_) => self.builtin = Some(expression),
             ExpressionKind::Qualified(name) => {
                 if contains(name.span, self.offset)
                     && self

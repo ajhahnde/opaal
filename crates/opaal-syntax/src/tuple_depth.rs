@@ -281,9 +281,10 @@ impl<'a> Walk<'a> {
     fn expression(&mut self, expression: &'a Expression) -> Result<(), TupleDepthError> {
         let kind = expression.kind();
         let has_children = match kind {
-            ExpressionKind::Name(_) | ExpressionKind::Qualified(_) | ExpressionKind::Closure(_) => {
-                false
-            }
+            ExpressionKind::Name(_)
+            | ExpressionKind::Builtin(_)
+            | ExpressionKind::Qualified(_)
+            | ExpressionKind::Closure(_) => false,
             ExpressionKind::Literal(literal) => matches!(literal.kind(),
                 LiteralKind::DoubleQuoted(parts) if parts.iter().any(|part| matches!(part.kind(), WordPartKind::Interpolation(_)))),
             ExpressionKind::List(items) => !items.is_empty(),
@@ -315,7 +316,8 @@ impl<'a> Walk<'a> {
                     self.extend(parts.iter().map(Node::WordPart));
                 }
             }
-            ExpressionKind::Name(_) | ExpressionKind::Qualified(_) => {}
+            ExpressionKind::Name(_) | ExpressionKind::Builtin(_) | ExpressionKind::Qualified(_) => {
+            }
             ExpressionKind::List(items) => {
                 self.extend(items.iter().map(|item| Node::Expression(item.expression())));
             }

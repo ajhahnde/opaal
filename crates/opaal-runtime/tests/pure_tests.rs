@@ -118,8 +118,8 @@ fn value_conditions_charge_only_reached_arms_and_the_selected_value() {
 #[test]
 fn runtime_denial_remains_when_the_static_frontend_is_bypassed() {
     for operation in [
-        "env('PRIVATE')",
-        "glob('*')",
+        "@env('PRIVATE')",
+        "@glob('*')",
         "random::bytes(0)",
         "io::read_stdin(0)",
     ] {
@@ -151,7 +151,7 @@ fn runtime_denial_remains_when_the_static_frontend_is_bypassed() {
 #[test]
 fn initializer_denial_and_cancellation_do_not_enter_the_case() {
     let program = program(
-        "export { test_one }\nlet denied = env('PRIVATE')\ndef test_one() -> Bool { throw 'must-not-enter' }\n",
+        "export { test_one }\nlet denied = @env('PRIVATE')\ndef test_one() -> Bool { throw 'must-not-enter' }\n",
     );
     let (module, signature) = program.exported_function("test_one").unwrap();
     let error = invoke_pure_function(

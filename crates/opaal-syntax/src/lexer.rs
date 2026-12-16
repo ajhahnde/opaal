@@ -114,6 +114,8 @@ pub enum TokenKind {
     Keyword(Keyword),
     Number(NumberKind),
     WordText,
+    /// Word text beginning with `@`. Its role depends on the parser context.
+    AtWord,
     BareEscape,
     SingleQuoted,
     DoubleQuoteStart,
@@ -661,7 +663,12 @@ impl<'source> Lexer<'source> {
         if self.position == start {
             self.advance_scalar();
         }
-        self.push(TokenKind::WordText, start);
+        let kind = if self.source.text().as_bytes()[start] == b'@' {
+            TokenKind::AtWord
+        } else {
+            TokenKind::WordText
+        };
+        self.push(kind, start);
     }
 
     fn consume_digits(&mut self, accepts: impl Fn(u8) -> bool) {
