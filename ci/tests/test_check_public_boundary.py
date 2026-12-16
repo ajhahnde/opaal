@@ -32,6 +32,24 @@ class PublicBoundaryTests(unittest.TestCase):
         with self.fixture() as temporary:
             self.assertEqual(boundary.audit(Path(temporary)), [])
 
+    def test_only_exact_package_commands_are_public_in_root_readme(self) -> None:
+        with self.fixture() as temporary:
+            root = Path(temporary)
+            commands = "sudo dnf copr enable ajhahnde/opaal\nbrew install ajhahnde/opaal/opaal\n"
+            (root / "README.md").write_text(
+                commands
+                + "sudo dnf copr enable ajhahnde/opaal/private\n"
+                + "brew install ajhahnde/opaal/opaal # ajhahnde/work/current.md\n",
+                encoding="utf-8",
+            )
+            (root / "other.md").write_text(commands, encoding="utf-8")
+            self.assertEqual(boundary.audit(root), [
+                "README.md:3: private project path",
+                "README.md:4: private project path",
+                "other.md:1: private project path",
+                "other.md:2: private project path",
+            ])
+
     def test_rejects_private_path_and_mutable_action(self) -> None:
         with self.fixture() as temporary:
             root = Path(temporary)

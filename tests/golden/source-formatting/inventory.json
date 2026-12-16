@@ -2994,7 +2994,7 @@
     },
     {
       "path": "ci/check_public_boundary.py",
-      "sha256": "bcb6f722f6e1721060c89cc117eeaa1f3ba59bb02760c270c358c19c6f16dff2",
+      "sha256": "3ecbb8e1dd648348e0ff39ad991439de122a9e224de714ae404b3ac0c453f2f1",
       "source_markers": 4,
       "constructors_or_assertions": [
         "audit",
@@ -3588,11 +3588,12 @@
     },
     {
       "path": "ci/tests/test_check_public_boundary.py",
-      "sha256": "2186060c488e45b38af6e408e29b44ceff92c6991c19bf9b41aca8b638343eb6",
-      "source_markers": 4,
+      "sha256": "cd019eafdfe6786f5b5491f521b984cb285e0714e9dadd8694c13c88abb6e633",
+      "source_markers": 5,
       "constructors_or_assertions": [
         "fixture",
         "test_accepts_pinned_read_only_standalone_policy",
+        "test_only_exact_package_commands_are_public_in_root_readme",
         "test_rejects_private_path_and_mutable_action",
         "test_rejects_write_permission_and_publish_command"
       ],

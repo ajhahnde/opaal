@@ -33,6 +33,11 @@ REQUIRED_POLICY_FILES = {
     "CONTRIBUTING.md",
     "SECURITY.md",
 }
+# The public COPR and Homebrew names share the private directory's prefix.
+README_INSTALL_COMMANDS = {
+    "sudo dnf copr enable ajhahnde/opaal",
+    "brew install ajhahnde/opaal/opaal",
+}
 PRIVATE_PATTERNS = {
     "private project path": re.compile(
         r"(?<!github\.com/)ajhahnde/|(?:^|[\s/`'\"(])(?:\.agents|\.codex|\.claude)/"
@@ -113,9 +118,14 @@ def audit(root: Path) -> list[str]:
         if not is_validator:
             for label, pattern in PRIVATE_PATTERNS.items():
                 for match in pattern.finditer(text):
-                    problems.append(
-                        f"{path.as_posix()}:{line_number(text, match.start())}: {label}"
-                    )
+                    line = line_number(text, match.start())
+                    if (
+                        path == Path("README.md")
+                        and label == "private project path"
+                        and text.split("\n")[line - 1] in README_INSTALL_COMMANDS
+                    ):
+                        continue
+                    problems.append(f"{path.as_posix()}:{line}: {label}")
 
         if path.parts[:2] == (".github", "workflows"):
             if "pull_request_target:" in text:
