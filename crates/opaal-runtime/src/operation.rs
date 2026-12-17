@@ -131,7 +131,11 @@ impl CallbackShape {
             .zip(&self.parameters)
             .chain(std::iter::once((&relation.result, &self.result)))
         {
-            if !self.contains_own_generic(actual)
+            let established = substitute_type(expected, substitutions);
+            let numeric_relation = (established.contains_number() || actual.contains_number())
+                && !crate::module::has_unbound_type_parameters(expected, substitutions);
+            if !numeric_relation
+                && !self.contains_own_generic(actual)
                 && !crate::module::unify_type(expected, actual, substitutions)
             {
                 return Err(format!(
@@ -181,17 +185,27 @@ impl CallbackShape {
             .collect::<Vec<_>>();
         let output = substitute_type(&relation.result, operation_types);
         let mut own_types = std::collections::BTreeMap::new();
-        for (parameter, supplied) in self
-            .parameters
-            .iter()
-            .zip(&inputs)
-            .chain(std::iter::once((&self.result, &output)))
-        {
+        for (parameter, supplied) in self.parameters.iter().zip(&inputs) {
+            let resolved = substitute_type(parameter, &own_types);
+            if (resolved.contains_number() || supplied.contains_number())
+                && !crate::module::has_unbound_type_parameters(parameter, &own_types)
+            {
+                continue;
+            }
             if !crate::module::unify_type(parameter, supplied, &mut own_types) {
                 return Err(format!(
                     "callback type `{parameter}` conflicts with operation type `{supplied}`"
                 ));
             }
+        }
+        let resolved = substitute_type(&self.result, &own_types);
+        let numeric_result = (resolved.contains_number() || output.contains_number())
+            && !crate::module::has_unbound_type_parameters(&self.result, &own_types);
+        if !numeric_result && !crate::module::unify_type(&self.result, &output, &mut own_types) {
+            return Err(format!(
+                "callback type `{}` conflicts with operation type `{output}`",
+                self.result
+            ));
         }
         let mut arguments = Vec::new();
         for generic in &self.generics {
@@ -1043,7 +1057,7 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
                 Abs,
                 vec!["value"],
                 true,
-                "Return the absolute value, preserving Int or Float. Int minimum raises integer overflow.",
+                "Return the absolute value, preserving Int or Float. A Number argument has a Number result. Int minimum raises integer overflow.",
             ),
             "min" => (
                 Min,

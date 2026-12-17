@@ -19,7 +19,7 @@ use opaal_runtime::outcome::PrimaryOutcome;
 use opaal_runtime::plan::SessionOptions;
 use opaal_runtime::resolve::ExecutableProbe;
 use opaal_runtime::script::execute_module_program_outcome_with_limits;
-use opaal_runtime::{BindingMutability, Environment, NativePath, ScopeStack, Value};
+use opaal_runtime::{BindingMutability, Environment, FiniteFloat, NativePath, ScopeStack, Value};
 use opaal_syntax::{ParseOutcome, SourceFile, SourceId, parse_opaal};
 
 struct Sources(String);
@@ -266,6 +266,55 @@ fn output_items_and_both_allocations_have_exact_budget_boundaries() {
         }
         assert!(run(length as u64, bytes - 1).is_err());
     }
+}
+
+#[test]
+fn mixed_number_spread_respects_budget_and_cancellation_before_publication() {
+    let source = source("let result: List[Number] = [...input]");
+    let ParseOutcome::Complete(script) = parse_opaal(&source) else {
+        panic!("must parse");
+    };
+    let fraction = Value::Float(FiniteFloat::new(2.5).unwrap());
+    let input = Value::list(
+        (0..512)
+            .flat_map(|_| [Value::Int(1), fraction.clone()])
+            .collect(),
+    );
+
+    let run = |items, cancel| {
+        let mut scope = ScopeStack::new();
+        scope
+            .declare("input", BindingMutability::Immutable, &input)
+            .unwrap();
+        let result = evaluate_with_limits(
+            &script,
+            &source,
+            &mut scope,
+            &EvalLimits::pure_opaal(
+                cancel,
+                ResourceBudget::default().with_collection_items(items),
+            ),
+        );
+        (result, scope.get("result").cloned())
+    };
+    let (result, published) = run(1024, CancellationToken::never());
+    assert!(result.is_ok());
+    assert_eq!(published, Some(input.clone()));
+
+    let (result, published) = run(1023, CancellationToken::never());
+    assert_eq!(
+        result.unwrap_err().kind(),
+        &RuntimeErrorKind::ResourceBudgetExceeded,
+    );
+    assert!(published.is_none());
+
+    let polls = AtomicUsize::new(0);
+    let (result, published) = run(
+        1024,
+        CancellationToken::from_fn(move || polls.fetch_add(1, Ordering::SeqCst) >= 300),
+    );
+    assert!(matches!(result, Ok(Completion::Cancelled(_))));
+    assert!(published.is_none());
 }
 
 #[test]

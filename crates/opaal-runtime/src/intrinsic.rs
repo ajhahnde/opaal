@@ -78,10 +78,9 @@ impl ExpressionIntrinsic {
                 value_type,
                 ValueType::Any | ValueType::String | ValueType::Path
             ),
-            Self::Int | Self::Float => matches!(
-                value_type,
-                ValueType::Any | ValueType::Int | ValueType::Float
-            ),
+            Self::Int | Self::Float => {
+                matches!(value_type, ValueType::Any) || value_type.is_numeric()
+            }
         }
     }
 

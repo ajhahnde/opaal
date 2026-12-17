@@ -110,3 +110,177 @@ fn aliases_callbacks_length_and_argument_order_preserve_released_contracts() {
     assert!(try_load("math::mean(1.0)").is_err());
     assert!(try_load("[1] | math::abs").is_err());
 }
+
+#[test]
+fn number_arithmetic_and_absolute_value_keep_the_concrete_family() {
+    let values = value(
+        "let whole: Number = -5\nlet fraction: Number = -2.5\n\
+         let a: Number = math::abs(whole)\nlet b: Number = math::abs(fraction)\n\
+         (a, b, whole / 2, fraction / 2, 2 / whole, 2.0 / whole, @int(fraction), @float(whole))",
+    );
+    let Value::Tuple(values) = values else {
+        panic!("expected numeric results");
+    };
+    assert!(matches!(
+        values.as_ref(),
+        [
+            Value::Int(5),
+            Value::Float(_),
+            Value::Int(-3),
+            Value::Float(_),
+            Value::Int(-1),
+            Value::Float(_),
+            Value::Int(-2),
+            Value::Float(_)
+        ]
+    ));
+    assert_eq!(values[1], float(2.5));
+    assert_eq!(values[3], float(-1.25));
+    assert_eq!(values[5], float(-0.4));
+    assert_eq!(values[7], float(-5.0));
+
+    assert_eq!(
+        value("let n: Number = 1\nlet opaque: Any = n\nmath::min((opaque), 2)"),
+        Value::Int(1)
+    );
+
+    for (header, call) in [
+        ("import std::math::{abs as magnitude}", "magnitude(n)"),
+        ("import './api.opaal' as api", "api::math::abs(n)"),
+    ] {
+        assert_eq!(
+            value(&format!("{header}\nlet n: Number = -2.5\n{call}")),
+            float(2.5)
+        );
+    }
+    let error = session_run(
+        "let n: Number = -9223372036854775807 - 1\nmath::abs(n)",
+        Value::Null,
+    )
+    .unwrap_err();
+    assert!(error.render().contains("overflow"));
+}
+
+#[test]
+fn number_is_refused_at_fixed_numeric_operands_and_overloads() {
+    for (expression, code) in [
+        ("math::min(n, 2)", "SIG004"),
+        ("math::min(2, n)", "SIG004"),
+        ("math::max(n, 2)", "SIG004"),
+        ("math::max(2, n)", "SIG004"),
+        ("math::clamp(n, 1, 2)", "SIG004"),
+        ("math::clamp(2, n, 3)", "SIG004"),
+        ("math::clamp(2, 1, n)", "SIG004"),
+        ("math::min(n, n)", "SIG004"),
+        ("math::floor(n)", "SIG004"),
+        ("math::ceil(n)", "SIG004"),
+        ("math::round(n)", "SIG004"),
+        ("math::sqrt(n)", "SIG004"),
+        ("[1][n]", "SIG004"),
+        ("[1][n:1]", "SIG032"),
+        ("[1][0:n]", "SIG032"),
+        ("n..2", "SIG004"),
+        ("1..=n", "SIG004"),
+        ("n in 1..2", "SIG004"),
+    ] {
+        let error = try_load(&format!("let n: Number = 1\nlet result = {expression}"))
+            .expect_err("Number must not fit a concrete numeric operand");
+        assert!(
+            error
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code() == code),
+            "{expression}: {error:?}"
+        );
+    }
+    for types in ["Int", "Float"] {
+        assert!(
+            try_load(&format!(
+                "let n: Number = 1\nlet result: {types} = math::abs(n)"
+            ))
+            .is_err()
+        );
+    }
+    assert!(try_load("mut n: Int = 1\nlet value: Number = 2\nn += value").is_err());
+    assert!(
+        try_load("import std::list as list\nlet n: Number = 1\nlist::take([1, 2], n)").is_err()
+    );
+    assert_eq!(value("mut n: Number = 1\nn += 2.5\nn"), float(3.5));
+}
+
+#[test]
+fn number_arithmetic_infers_the_result_for_each_operand_order() {
+    for operator in ["+", "-", "*", "/", "%"] {
+        for (left, right, result) in [
+            ("Int", "Int", "Int"),
+            ("Int", "Number", "Number"),
+            ("Number", "Int", "Number"),
+            ("Number", "Number", "Number"),
+            ("Float", "Number", "Float"),
+            ("Number", "Float", "Float"),
+        ] {
+            let source = |kind| {
+                format!(
+                    "def combine(left: {left}, right: {right}) -> {kind} {{ return left {operator} right }}"
+                )
+            };
+            assert!(
+                try_load(&source(result)).is_ok(),
+                "{left} {operator} {right}"
+            );
+            for other in ["Int", "Float"] {
+                if other != result {
+                    let error = try_load(&source(other))
+                        .expect_err("a different concrete result type must be refused");
+                    assert!(
+                        error
+                            .diagnostics()
+                            .iter()
+                            .any(|diagnostic| diagnostic.code() == "SIG005"),
+                        "{left} {operator} {right} as {other}: {error:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn number_list_callbacks_check_variance_and_sort_concrete_values() {
+    let prefix = "import std::list as list";
+    assert_eq!(
+        value(&format!(
+            "{prefix}\nlist::map([1, 2], {{|x: Number| -> Int @int(x)}})"
+        )),
+        Value::list(vec![Value::Int(1), Value::Int(2)])
+    );
+    assert_eq!(
+        value(&format!(
+            "{prefix}\nlet items: List[Number] = []\nlist::map(items, {{|x: Number| -> Int @int(x)}})"
+        )),
+        Value::list(vec![])
+    );
+    assert_eq!(
+        value(&format!(
+            "{prefix}\nlet items: List[Number] = list::map([1, 2], {{|x: Int| -> Int x}})\nitems"
+        )),
+        Value::list(vec![Value::Int(1), Value::Int(2)])
+    );
+    assert!(
+        try_load(&format!(
+            "{prefix}\nlet items: List[Number] = []\nlist::map(items, {{|x: Int| -> Int x}})"
+        ))
+        .is_err()
+    );
+    let sorted = value(&format!(
+        "{prefix}\nlet items: List[Number] = [9007199254740993, 9007199254740992.0, 0]\nlist::sort(items)"
+    ));
+    let Value::List(items) = sorted else {
+        panic!("sort must return a list");
+    };
+    assert!(matches!(
+        items.as_ref(),
+        [Value::Int(0), Value::Float(_), Value::Int(9007199254740993)]
+    ));
+    assert_eq!(items[1], float(9007199254740992.0));
+}

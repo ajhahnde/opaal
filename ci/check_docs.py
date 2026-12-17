@@ -120,7 +120,8 @@ def check_examples(root: Path, binary: Path) -> list[str]:
             valid = False
         if not valid:
             errors.append(f"job-check: {' '.join(command)} JSON example failed")
-    for name in ("examples/language-foundation.opaal", "examples/module-exports/main.opaal"):
+    for name in ("examples/language-foundation.opaal", "examples/module-exports/main.opaal",
+                 "tests/golden/source-formatting/number-annotations/after.opaal"):
         example = root / name
         for args in (("format", "--check", str(example)), ("check", str(example)),
                      (str(example),)):

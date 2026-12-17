@@ -88,6 +88,12 @@ MATCH_EXPRESSION_FIXTURES = (
     "wrong-label-driver.opaal", "wrong-label.opaal",
 )
 
+NUMBER_ANNOTATION_FIXTURES = (
+    "after.opaal", "annotation.opaal", "authority.toml", "bad-dynamic.opaal", "bad-result.opaal",
+    "before.opaal", "opaal.toml", "project-tasks.opaal", "raw-input.opaal",
+    "shadowed.opaal", "tools.toml", "unsupported-input.opaal",
+)
+
 TYPED_TUPLE_FIXTURES = (
     "after.opaal", "before.opaal", "command-commas.opaal", "summary.opaal",
     "wrong-pattern.opaal", "wrong-result.opaal",
@@ -161,6 +167,10 @@ def main() -> None:
                if name.startswith("match-expressions/")}
     if matches != set(MATCH_EXPRESSION_FIXTURES):
         raise ValueError("match expression fixture census differs from the committed source")
+    numbers = {name.removeprefix("number-annotations/") for name in names
+               if name.startswith("number-annotations/")}
+    if numbers != set(NUMBER_ANNOTATION_FIXTURES):
+        raise ValueError("Number annotation fixture census differs from the committed source")
     tuples = {name.removeprefix("typed-tuples/") for name in names if name.startswith("typed-tuples/")}
     if tuples != set(TYPED_TUPLE_FIXTURES):
         raise ValueError("typed tuple fixture census differs from the committed source")

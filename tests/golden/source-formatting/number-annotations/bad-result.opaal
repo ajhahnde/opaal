@@ -1,0 +1,8 @@
+def invalid(flag: Bool) -> Number
+{
+    return (if flag {
+        2
+    } else {
+        "wrong"
+    })
+}

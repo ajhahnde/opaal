@@ -132,6 +132,14 @@ recursive value and metadata paths to 64 edges and caps visited edges at the
 default evaluation step limit. Capsule and terminal formats apply their own
 limits during decode and rendering.
 
+## Numeric annotations
+
+Handle `ValueType::Number` in exhaustive matches over
+`opaal_runtime::module::ValueType`. `ValueType::Number.accepts(&value)`
+admits `Value::Int` and `Value::Float` without conversion. Resolved
+annotations and callable signatures report `Number` even when an invocation
+produces a concrete integer or float.
+
 ## Comprehension and slice visitors
 
 Rust AST visitors should handle `ExpressionKind::ListComprehension`.

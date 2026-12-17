@@ -12,7 +12,7 @@ use opaal_runtime::command::{
 use opaal_runtime::intrinsic::Builtin;
 use opaal_runtime::module::{
     AnalysisControl, CallableKind, FunctionSignature, ModuleAnalysisOutcome, ModuleEffect,
-    ModuleOrigin, ModuleProgram, ModuleProgramLoader,
+    ModuleOrigin, ModuleProgram, ModuleProgramLoader, ValueType,
 };
 use opaal_runtime::query::{NameKind, SemanticHover, SourceLocation};
 use opaal_syntax::{
@@ -362,6 +362,29 @@ fn hover(
     let Some(module) = module_for_document(program, document) else {
         return Ok(Value::Null);
     };
+    if let Some(annotation) = program
+        .types()
+        .annotations(module)
+        .iter()
+        .find(|annotation| {
+            let span = annotation.span();
+            annotation.value_type() == &ValueType::Number
+                && span.start() <= cursor
+                && cursor < span.end()
+        })
+        && let Some(range) = program
+            .sources()
+            .source(module)
+            .and_then(|source| source.text_range(annotation.span(), encoding).ok())
+    {
+        return Ok(json!({
+            "contents": {
+                "kind": "markdown",
+                "value": "```opaal\nNumber\n```\n\nAccepts Int and Float values and preserves their concrete type."
+            },
+            "range": range_value(range)
+        }));
+    }
     let queries = program.semantic_queries(&commands);
     let markdown = if let Some(effects) =
         queries.import_effects_at(module, cursor).filter(|effects| {

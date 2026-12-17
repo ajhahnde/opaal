@@ -23,14 +23,14 @@ if __package__:
     from .package_data_processing import SOURCE, digest
     from .package_release import PLATFORMS, ROOT, VERSION
     from .package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from .package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, SLICE_FIXTURES
+    from .package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, NUMBER_ANNOTATION_FIXTURES, SLICE_FIXTURES
     from .qualify_data_processing import require, success, unpack
 else:
     from check_source_formatting import public_paths, seed_census
     from package_data_processing import SOURCE, digest
     from package_release import PLATFORMS, ROOT, VERSION
     from package_source_formatting import FIXTURES, MEMBER_IMPORT_FIXTURES, COMPOUND_ASSIGNMENT_FIXTURES, LIST_LITERAL_SPREAD_FIXTURES, RECORD_SHORTHAND_FIXTURES, GROUPED_EXPORT_FIXTURES, ACTION_DECLARATION_FIXTURES, INDEXED_REPLACEMENT_FIXTURES, IF_EXPRESSION_FIXTURES, TYPED_TUPLE_FIXTURES, INDEXED_ITERATION_FIXTURES
-    from package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, SLICE_FIXTURES
+    from package_source_formatting import BUILTIN_FIXTURES, INLINE_EXPORT_FIXTURES, LIST_COMPREHENSION_FIXTURES, LIST_MAP_FIXTURES, MATCH_EXPRESSION_FIXTURES, NUMBER_ANNOTATION_FIXTURES, SLICE_FIXTURES
     from qualify_data_processing import require, success, unpack
 
 PAIRS = (("legacy.opaal", "canonical.opaal"), ("legacy-effects.opaal", "effects.opaal"),
@@ -635,6 +635,112 @@ def match_expressions(run, work: Path, fixtures: Path, target: str) -> dict:
     effects = match_project_effect(run, work / "match-effect", fixtures, target)
     return {"fixture_cases": sorted(MATCH_EXPRESSION_FIXTURES), "pure_cases": cases,
             "project": development, "release_floor": release_floor, "selected_effect": effects}
+
+
+def number_annotations(run, work: Path, fixtures: Path, target: str) -> dict:
+    directory = fixtures / "number-annotations"
+    require({path.name for path in directory.iterdir()} == set(NUMBER_ANNOTATION_FIXTURES),
+            "Number annotation fixture census differs")
+
+    def source_run(*args, **options):
+        return run(*args, cwd=directory, **options)
+
+    canonical = sorted(name for name in NUMBER_ANNOTATION_FIXTURES
+                       if name.endswith(".opaal") and name != "raw-input.opaal")
+    success(source_run("format", "--check", *canonical), "Number canonical sources")
+    for name in ("before.opaal", "annotation.opaal", "after.opaal", "shadowed.opaal"):
+        success(source_run("check", name), f"{name} source check")
+        require(success(source_run(name), f"{name} execution") == b"", "Number driver printed output")
+    wrong = source_run("check", "--format", "json", "bad-result.opaal")
+    require(wrong.returncode == 1 and not wrong.stderr, "bad Number result exit differs")
+    diagnostic, = json.loads(wrong.stdout)["diagnostics"]
+    text = (directory / "bad-result.opaal").read_bytes()
+    primary = diagnostic["range"]
+    related, = diagnostic["related"]
+    require(diagnostic["code"] == "SIG025" and text[primary["start"]:primary["end"]] == b'"wrong"'
+            and text[related["range"]["start"]:related["range"]["end"]] == b"Number",
+            "bad Number result diagnostic range differs")
+    success(source_run("check", "bad-dynamic.opaal"), "dynamic Number result source check")
+    wrong = source_run("bad-dynamic.opaal")
+    require(wrong.returncode == 1 and not wrong.stdout and b"error[RUN001]" in wrong.stderr
+            and b"function result expects Number, found string" in wrong.stderr
+            and b'opaque("wrong")' in wrong.stderr, "dynamic Number result failure differs")
+    raw = source_run(stdin=(directory / "raw-input.opaal").read_bytes())
+    require(raw.returncode == 0 and raw.stdout.count(b">> 2\n") == 2
+            and raw.stdout.count(b">> 2.5\n") == 2 and raw.stdout.count(b"...> ") == 7
+            and raw.stderr.count(b"error[SIG004]") == 1 and b"selected(true)" in raw.stderr,
+            "Number raw cells differed")
+    help_text = success(source_run(stdin=b"import std::math as math\nhelp math::abs\n"),
+                        "Number operation help")
+    require(help_text.count(b"signature: std::math::abs") == 2
+            and b"A Number argument has a Number result." in help_text, "Number operation help differs")
+    project = work / "number-project"
+    project.mkdir()
+    for name in ("opaal.toml", "authority.toml"):
+        shutil.copyfile(directory / name, project / name)
+    triple = {"linux-x86_64": "x86_64-unknown-linux-gnu",
+              "linux-arm64": "aarch64-unknown-linux-gnu", "macos-arm64": "aarch64-apple-darwin"}[target]
+    lock = (directory / "tools.toml").read_text()
+    require(lock.count("x86_64-unknown-linux-gnu") == 1, "Number tool lock template differs")
+    (project / "tools.toml").write_text(lock.replace("x86_64-unknown-linux-gnu", triple))
+    tasks = project / "tasks.opaal"
+    shutil.copyfile(directory / "project-tasks.opaal", tasks)
+
+    def invoke(*args):
+        return run(*args, cwd=project)
+
+    def inspect():
+        report = json.loads(success(invoke(
+            "task", "inspect", "--project", "opaal.toml", "summarize", "--format", "json",
+        ), "Number task inspection"))
+        task, = report["tasks"]
+        require(task["id"] == "number_report::summarize" and task["result"] == "Number"
+                and task["effects"] == [], "Number task identity differs")
+        return task["parameters"]
+
+    require(inspect() == [{"name": "full", "type": "Bool", "binding_forms": ["value"]}],
+            "Number task Bool input differs")
+    base = ("--project", "opaal.toml", "--task", "summarize", "--environment", "ci")
+    outcomes = {}
+    for full, encoded in (("true", b"2"), ("false", b"2.5")):
+        args = (*base, "--input", "full=" + full)
+        success(invoke("check", *args, "--format", "json"), "Number task check")
+        plan, journal, receipt, audit = (full + suffix for suffix in (".plan", ".journal", ".receipt", ".audit"))
+        accepted = success(invoke(
+            "plan", *args, "--expires-in", "900s", "--out", plan, "--format", "digest",
+        ), "Number task plan").decode().strip()
+        require(not (project / journal).exists(), "Number planning created a journal")
+        success(invoke("execute", "--plan", plan, "--accept", accepted,
+                       "--journal", journal, "--receipt-out", receipt), "Number task execution")
+        success(invoke("audit", "--project", "opaal.toml", "--journal", journal, "--out", audit),
+                "Number task audit")
+        success(invoke("audit", "inspect", audit), "Number task audit inspection")
+        report = json.loads((project / audit).read_bytes())
+        expected = "sha256:" + digest(encoded)
+        require(report["accepted_plan_digest"] == accepted and report["completeness"] == "complete"
+                and report["primary"]["class"] == "success" and report["primary"]["value_digest"] == expected
+                and [event["kind"] for event in report["events"]] == ["action-start", "action-end", "terminal"],
+                "Number concrete audit result or effect inventory differs")
+        outcomes[full] = expected
+    accepted = success(invoke("plan", *base, "--input", "full=true", "--expires-in", "900s",
+                              "--out", "stale.plan", "--format", "digest"), "Number stale plan").decode().strip()
+    original = tasks.read_bytes()
+    tasks.write_bytes(original + b"\n# source changed after planning\n")
+    stale = invoke("execute", "--plan", "stale.plan", "--accept", accepted, "--journal", "stale.journal")
+    require(stale.returncode == 1 and b"EXECUTE_STALE" in stale.stderr
+            and not (project / "stale.journal").exists(), "stale Number task reached execution")
+    try:
+        shutil.copyfile(directory / "unsupported-input.opaal", tasks)
+        require(inspect() == [{"name": "value", "type": "Number", "binding_forms": []}],
+                "Number task advertised an input binding")
+        before = set(project.iterdir())
+        refused = invoke("check", *base, "--input", "value=2", "--format", "json")
+        require(refused.returncode == 1 and b"TASK005" in refused.stderr
+                and set(project.iterdir()) == before, "Number task input refusal differs")
+    finally:
+        tasks.write_bytes(original)
+    return {"fixture_cases": sorted(NUMBER_ANNOTATION_FIXTURES), "result_digests": outcomes,
+            "stale_refusal": "EXECUTE_STALE", "input_refusal": "TASK005"}
 
 
 def match_project_effect(run, work: Path, fixtures: Path, target: str) -> dict:
@@ -2035,6 +2141,72 @@ def match_queries(send, receive, request, work: Path, fixtures: Path, encoding: 
             "invalid match source received a formatting edit")
 
 
+def number_queries(send, receive, request, work: Path, fixtures: Path) -> None:
+    directory = fixtures / "number-annotations"
+    uri = (work / "number-query.opaal").as_uri()
+    document = {"uri": uri}
+    original = (directory / "after.opaal").read_text()
+    text = original.replace(") -> Number\n{", ") -> Number {", 1)
+    require(text != original, "Number formatting fixture has no compact signature")
+    send({"method": "textDocument/didOpen", "params": {"textDocument": {
+        **document, "languageId": "opaal", "version": 1, "text": text}}})
+    formatting = {"textDocument": document, "options": {"tabSize": 8, "insertSpaces": False}}
+    require(request("textDocument/formatting", formatting)["result"] == [{
+        "range": {"start": {"line": 0, "character": 0},
+                  "end": {"line": len(text.splitlines()), "character": 0}},
+        "newText": original,
+    }], "Number editor formatting differs")
+
+    def update(version, updated):
+        nonlocal text
+        text = updated
+        send({"method": "textDocument/didChange", "params": {"textDocument": {**document, "version": version},
+              "contentChanges": [{"text": text}]}})
+        return receive((uri, version))["params"]["diagnostics"]
+
+    def position(needle, delta=0):
+        offset = text.index(needle) + delta
+        return {"line": text.count("\n", 0, offset), "character": offset - text.rfind("\n", 0, offset) - 1}
+
+    def query(method, where):
+        return request("textDocument/" + method, {"textDocument": document, "position": where})["result"]
+
+    require(update(2, original) == [], "formatted Number fixture did not check")
+    require(request("textDocument/formatting", formatting)["result"] == [],
+            "Number formatting is not idempotent")
+    start = position("List[Number]", len("List["))
+    end = {**start, "character": start["character"] + len("Number")}
+    hover = query("hover", start)
+    require(hover["range"] == {"start": start, "end": end}
+            and hover["contents"]["value"].startswith("```opaal\nNumber\n")
+            and query("definition", start) is None, "builtin Number hover or definition differs")
+    function = query("hover", position("selected(true)"))
+    require("selected(full: Bool) -> Number" in function["contents"]["value"],
+            "Number function signature hover differs")
+    completion = query("completion", position("List[Number]", len("List[Nu")))
+    require("Number" not in {item["label"] for item in completion},
+            "Number unexpectedly appeared as an annotation completion")
+    abs_help = query("signatureHelp", position("math::abs(negative)", len("math::abs(")))
+    require([entry["label"] for entry in abs_help["signatures"]] == [
+        "std::math::abs(value: Int) -> Int", "std::math::abs(value: Float) -> Float",
+    ] and all("A Number argument has a Number result." in entry["documentation"]["value"]
+              for entry in abs_help["signatures"]), "abs signature help differs")
+
+    require(update(3, (directory / "shadowed.opaal").read_text()) == [],
+            "shadowed Number fixture did not check")
+    nominal = position("Number[String]")
+    definition = query("definition", nominal)
+    require(definition["uri"] == uri and definition["range"]["start"] == position("Number[T]")
+            and "Nominal identity" in query("hover", nominal)["contents"]["value"],
+            "shadowed Number lost its nominal identity")
+
+    diagnostic, = update(4, (directory / "bad-result.opaal").read_text())
+    start = position('"wrong"')
+    end = position('"wrong"', len('"wrong"'))
+    require(diagnostic["code"] == "SIG025" and diagnostic["range"] == {"start": start, "end": end}
+            and len(diagnostic["relatedInformation"]) == 1, "Number editor diagnostic range differs")
+
+
 def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dict) -> list[str]:
     observations = []
     for encoding in ("utf-8", "utf-16"):
@@ -2119,6 +2291,8 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
                 observations.append(f"{encoding}: explicit builtin hover, signature, diagnostics and replacement range")
                 match_queries(send, receive, request, work, fixtures, encoding)
                 observations.append(f"{encoding}: match formatting, arm scope, original binder ranges, completion and coverage")
+                number_queries(send, receive, request, work, fixtures)
+                observations.append(f"{encoding}: Number formatting, hover identity, signatures and diagnostic ranges")
                 documents = [(name, (fixtures / name).read_text()) for name in
                              ("legacy.opaal", "canonical.opaal", "invalid.opaal", "incomplete.opaal")]
                 documents.extend((name, (fixtures / name).read_text()) for name in (
@@ -2373,7 +2547,7 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
     return observations
 
 
-def terminal_continuation(binary: Path, work: Path, environment: dict) -> None:
+def terminal_continuation(binary: Path, work: Path, environment: dict, fixtures: Path) -> None:
     pid, descriptor = pty.fork()
     if pid == 0:
         os.chdir(work)
@@ -2562,6 +2736,18 @@ def terminal_continuation(binary: Path, work: Path, environment: dict) -> None:
         read_until(rb"error\[.*>> ")
         os.write(descriptor, b"five()\r")
         read_until(rb"(?:^|\n)5\r?\n.*>> ")
+        raw = (fixtures / "number-annotations/raw-input.opaal").read_bytes().splitlines()
+        for line, pattern in zip(raw, [
+            rb"\.\.\.> ", rb"\.\.\.> ", rb"\.\.\.> ", rb"\.\.\.> ", rb"\.\.\.> ", rb">> ",
+            rb"(?:^|\n)2\r?\n.*>> ", rb"(?:^|\n)2\.5\r?\n.*>> ",
+            rb"\.\.\.> ", rb"\.\.\.> ", rb">> ",
+            rb"error\[SIG004\].*>> ", rb"(?:^|\n)2\r?\n.*>> ",
+            rb"\r?\n.*>> ", rb"\r?\n.*>> ", rb"(?:^|\n)2\.5\r?\n.*>> ",
+        ], strict=True):
+            os.write(descriptor, line + b"\r")
+            read_until(pattern)
+            if b"SIG004" not in pattern:
+                require(b"error[" not in captured, "terminal refused a valid Number cell")
         os.write(descriptor, b"\x04")
         deadline = time.monotonic() + 30
         while True:
@@ -2706,6 +2892,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
         indexed_report = indexed_list_replacement(run, root, fixtures, target)
         conditionals_report = if_expressions(run, root, fixtures, target)
         matches_report = match_expressions(run, root, fixtures, target)
+        numbers_report = number_annotations(run, root, fixtures, target)
         tuples_report = typed_tuples(run, fixtures)
         loops_report = indexed_iteration(run, root, fixtures)
         comprehensions_report = list_comprehensions(run, root, fixtures, target)
@@ -2718,9 +2905,10 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
         actions_report = action_declarations(run, binary, root, fixtures, target)
         builtin_report = explicit_builtin_cli(run, root, fixtures, target)
         lsp_report = framed_formatting(installed / "opaal-language-server", root, fixtures, environment)
-        terminal_continuation(binary, root, environment)
+        terminal_continuation(binary, root, environment, fixtures)
         map_report["terminal_continuation"] = True
         slices_report["terminal_continuation"] = True
+        numbers_report["terminal_continuation"] = True
         require(public_paths(ROOT) == paths and
                 {name: digest((ROOT / name).read_bytes()) for name in paths if (ROOT / name).is_file()} == snapshot,
                 "source changed during qualification")
@@ -2736,6 +2924,7 @@ def qualify(archive: Path | None, fixture_archive: Path | None, binaries: Path |
                 "compound_assignment": compound_report, "indexed_list_replacement": indexed_report, "list_literal_spread": spread_report, "record_shorthand": record_report, "grouped_export_prefixes": exports_report,
                 "if_expressions": conditionals_report,
                 "match_expressions": matches_report,
+                "number_annotations": numbers_report,
                 "typed_tuples": tuples_report,
                 "indexed_iteration": loops_report,
                 "list_comprehensions": comprehensions_report,

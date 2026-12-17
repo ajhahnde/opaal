@@ -1,0 +1,19 @@
+export { summarize }
+
+def selected(full: Bool) -> Number
+{
+    return (if full {
+        2
+    } else {
+        2.5
+    })
+}
+
+action summarize(full: Bool) -> Number
+{
+    effects {
+    }
+
+    return selected(full)
+}
+task summarize = summarize

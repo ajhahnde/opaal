@@ -1,0 +1,16 @@
+def selected(full: Bool) -> Number {
+    if full {
+        return 2
+    }
+    return 2.5
+}
+(selected(true))
+(selected(false))
+def require_int(value: Int) -> Int {
+    return value
+}
+(if true { require_int(selected(true)) } else { 0 })
+(require_int(@int(selected(false))))
+mut number_cell: Number = 1
+number_cell = (if false { 1 } else { 2.5 })
+number_cell

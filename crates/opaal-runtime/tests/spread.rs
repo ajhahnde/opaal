@@ -6,13 +6,22 @@
 //! `expansion.rs`; this file covers the spread item.
 
 use std::ffi::OsStr;
+use std::path::Path;
 
+use opaal_runtime::builtin::standard_registry;
 use opaal_runtime::eval::{ExpandedWord, RuntimeErrorKind, expand_spread};
-use opaal_runtime::{BindingMutability, ScopeError, ScopeStack, Table, Value};
+use opaal_runtime::plan::plan_pipeline;
+use opaal_runtime::resolve::ExecutableProbe;
+use opaal_runtime::{
+    BindingMutability, Environment, FiniteFloat, ScopeError, ScopeStack, Table, Value,
+};
 use opaal_syntax::{
     CommandItemKind, CommandStage, Expression, ParseOutcome, SourceFile, SourceId, Span, StageKind,
     StatementKind, parse_opaal,
 };
+
+#[path = "support/numeric.rs"]
+mod numeric;
 
 fn source(text: &str) -> SourceFile {
     SourceFile::new(SourceId::new(1), "test.opaal", text)
@@ -105,6 +114,52 @@ fn each_element_uses_its_canonical_word_encoding() {
             OsStr::new("true"),
             OsStr::new("/etc/hosts"),
         ]
+    );
+}
+
+#[test]
+fn number_annotations_admit_concrete_words_and_preserve_argv_order() {
+    struct ForwardProbe;
+    impl ExecutableProbe for ForwardProbe {
+        fn is_executable(&self, path: &OsStr) -> bool {
+            path == OsStr::new("/tools/forward")
+        }
+    }
+
+    let program = numeric::load(
+        "let whole: Number = 2\nlet fraction: Number = 2.5\n\
+         let args: List[Number] = [whole, fraction]\nlet empty: List[Number] = []\n\
+         ^/tools/forward '{literal}' {whole} {fraction} ...{args} ...{empty}",
+    );
+    let root = program.graph().root();
+    let file = program.sources().source(root).unwrap();
+    let script = program.sources().script(root).unwrap();
+    let StatementKind::Job(job) = script.statements().last().unwrap().kind() else {
+        panic!("source must end in a command job");
+    };
+    let fraction = Value::Float(FiniteFloat::new(2.5).unwrap());
+    let mut scope = ScopeStack::new();
+    bind(&mut scope, "whole", Value::Int(2));
+    bind(&mut scope, "fraction", fraction.clone());
+    bind(
+        &mut scope,
+        "args",
+        Value::list(vec![Value::Int(2), fraction]),
+    );
+    bind(&mut scope, "empty", Value::list(vec![]));
+    let plan = plan_pipeline(
+        &job.chain.or_terms()[0].and_terms()[0],
+        Path::new("/project"),
+        file,
+        &mut scope,
+        &Environment::new(),
+        &standard_registry(),
+        &ForwardProbe,
+    )
+    .unwrap();
+    assert_eq!(
+        values(plan.stages()[0].argv()),
+        ["/tools/forward", "{literal}", "2", "2.5", "2", "2.5"].map(OsStr::new),
     );
 }
 
