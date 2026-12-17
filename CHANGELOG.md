@@ -4,6 +4,8 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+## [1.13.0]
+
 ### Added
 
 - Annotate results, parameters, and collection slots with `Number` to accept
@@ -11,18 +13,26 @@ All notable changes to OPAAL are documented here.
 - Use `match` in a binding, return, or other expression to produce a value.
   The checker verifies coverage and checks each arm's result type. Only the
   first matching arm whose guard passes supplies a value.
+- Projects that use explicit builtins, value-producing `match`, or `Number`
+  annotations can declare `required_opaal = ">=1.13.0,<2.0.0"` in `opaal.toml`.
 
 ### Changed
 
 - Exhaustive Rust matches on `opaal_runtime::module::ValueType` need an arm
   for `ValueType::Number`. Values use `Value::Int` and `Value::Float`.
 - Expression builtins require an `@` prefix. Use `@status`, `@args`,
-  `@env(...)`, `@float(...)`, `@glob(...)`, and `@int(...)`. The old
-  spellings are available for lexical declarations. Source checks offer
-  migration guidance for former implicit uses.
-- The Rust syntax API adds `TokenKind::AtWord` and `ExpressionKind::Builtin`.
-  Exhaustive matches on `ModuleNameError` and `SemanticHover` also need
-  arms for the new builtin diagnostic and script-arguments hover variants.
+  `@env(...)`, `@float(...)`, `@glob(...)`, and `@int(...)`. Update former
+  implicit uses and remove type arguments from calls to these builtins.
+  Ordinary names and calls resolved through lexical declarations keep their
+  spelling. Prepare and accept a fresh plan after migrating project source.
+- The Rust syntax API adds `TokenKind::AtWord`, `ExpressionKind::Builtin`,
+  and `ExpressionKind::Match`. See the [Rust migration notes](crates/README.md#explicit-builtins-and-value-matches)
+  for exhaustive matches over diagnostics, hovers, and depth errors.
+
+### Documentation
+
+- The repository overview covers DNF, Homebrew, and APT installation, source
+  builds, and how the interpreter runs OPAAL scripts.
 
 ## [1.12.0]
 

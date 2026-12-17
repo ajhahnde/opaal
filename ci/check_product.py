@@ -15,8 +15,8 @@ from typing import Callable, Sequence
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.12.0"
-RELEASED_VERSION = "1.11.0"
+VERSION = "1.13.0"
+RELEASED_VERSION = "1.12.0"
 REPOSITORY = "https://github.com/ajhahnde/opaal"
 WORKSPACE_PACKAGES = {
     "crates/opaal-syntax": "opaal-syntax",
@@ -513,6 +513,9 @@ def release_candidate_problems(
     run: Run = run_command,
 ) -> list[str]:
     problems = source_problems(root, run=run)
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
+    if f"## [{VERSION}]" not in changelog.splitlines():
+        problems.append(f"changelog must identify the release-candidate version {VERSION}")
 
     version = run(
         [

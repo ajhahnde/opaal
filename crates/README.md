@@ -132,6 +132,19 @@ recursive value and metadata paths to 64 edges and caps visited edges at the
 default evaluation step limit. Capsule and terminal formats apply their own
 limits during decode and rendering.
 
+## Explicit builtins and value matches
+
+Rust syntax visitors should handle `TokenKind::AtWord` and
+`ExpressionKind::Builtin`. The identifier in `ExpressionKind::Builtin`
+excludes the leading `@`. Exhaustive matches on runtime `ModuleNameError`
+and `SemanticHover` need `Builtin` and `ScriptArguments`, respectively.
+
+Visit the subject of `ExpressionKind::Match` before each arm's pattern,
+optional guard, and result expression. Each arm's bindings are scoped to
+its guard and result. Exhaustive matches over `TupleDepthError` need
+`MatchExceeded`, and `ModuleTypeError` adds `MatchArmMismatch` and
+`NonExhaustiveMatchExpression`.
+
 ## Numeric annotations
 
 Handle `ValueType::Number` in exhaustive matches over

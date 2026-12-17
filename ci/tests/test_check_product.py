@@ -154,7 +154,10 @@ publish = false
         for path in checker.QUALIFICATION_FILES:
             self.write(path, "fixture\n")
         self.write("README.md", "# OPAAL\n\nA language for automation.\n")
-        self.write("CHANGELOG.md", f"# Changelog\n\n## [Unreleased]\n\n## [{checker.RELEASED_VERSION}]\n")
+        self.write(
+            "CHANGELOG.md",
+            f"# Changelog\n\n## [Unreleased]\n\n## [{checker.VERSION}]\n\n## [{checker.RELEASED_VERSION}]\n",
+        )
         self.write("SECURITY.md", "# Security\n")
 
     def tearDown(self) -> None:
@@ -366,6 +369,11 @@ publish = false
         )
         findings = "\n".join(checker.source_problems(self.root, run=self.runner))
         self.assertIn("retained host budget", findings)
+
+    def test_release_candidate_requires_its_own_changelog_section(self) -> None:
+        self.write("CHANGELOG.md", f"## [Unreleased]\n\n## [{checker.RELEASED_VERSION}]\n")
+        problem = f"changelog must identify the release-candidate version {checker.VERSION}"
+        self.assertIn(problem, checker.release_candidate_problems(self.root, run=self.runner))
 
     def test_release_candidate_rejects_wrong_cli_version(self) -> None:
         def wrong_version(
