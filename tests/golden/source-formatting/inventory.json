@@ -3144,7 +3144,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "4561ac578053a80c03664aaceb686f7c61baad9ad37dd449ec640d7570c30f20",
+      "sha256": "b125d7d6a7205bd658de1cc8e816f965be530387a0a5b427154541e70626e702",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3266,7 +3266,7 @@
     },
     {
       "path": "ci/package_release.py",
-      "sha256": "6a1ec3c40f77e258ebf5b91c643b7f2d950655afd4982fddb4f41a51f9f8619f",
+      "sha256": "7741e2f79c259278cf3e06e34bab84b4c81d687682be3a5bed19329536d3508e",
       "source_markers": 2,
       "constructors_or_assertions": [
         "main",
@@ -3737,8 +3737,8 @@
     },
     {
       "path": "ci/tests/test_check_product.py",
-      "sha256": "4ec08b09ac9c095bfa0bd8bbccdf48e256b12a1f62cf677ea8e31e1a7b98f55f",
-      "source_markers": 27,
+      "sha256": "9005d599ceddd46d0d9408da043b2d40b71e11323335149dbb77a7ec6f55ac68",
+      "source_markers": 28,
       "constructors_or_assertions": [
         "runner",
         "setUp",
@@ -3754,6 +3754,7 @@
         "test_rejects_workflow_dependency_and_invocation_drift",
         "test_rejects_workspace_fuzz_and_removed_api_drift",
         "test_release_candidate_rejects_wrong_cli_version",
+        "test_release_candidate_requires_its_own_changelog_section",
         "test_requires_candidate_build_identity_qualification_and_retention",
         "test_requires_every_operational_core_qualification_file",
         "test_requires_installed_package_cells_and_gate",

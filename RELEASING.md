@@ -77,10 +77,11 @@ operating-system image, or establish downstream hardware support.
 
 The separate **Release binaries** workflow packages the CLI and LSP once on
 each host. It replays the data-processing and language fixtures against the
-same unpacked archive, including the saved check report, List map inference,
-List and String slices, and the LSP lifecycle. The reports record the checked
-out commit and the archive's SHA-256. After the tag jobs pass, the operator
-checks both reports against the matching archive and checksum, then publishes
-the archive and checksum.
+same unpacked archive, including the saved check report, the LSP lifecycle,
+and project checks, plans, execution, and audits for explicit builtins, value
+matches, and Number annotations. The reports record the checked-out commit
+and the archive's SHA-256. After the tag jobs pass, the operator checks both
+reports against the matching archive and checksum, then publishes the archive
+and checksum.
 
 [← Repository overview](README.md) · [Project lifecycle](https://opaal-lang.org/docs/projects/) · [Development](DEVELOPMENT.md)
