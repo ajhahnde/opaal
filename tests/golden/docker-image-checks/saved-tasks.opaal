@@ -1,11 +1,21 @@
-import './policy.opaal' as policy
-import std::docker as docker
-import std::data as data
-import std::io as io
-export { check_saved }
+import {
+    './policy.opaal',
+    std::docker,
+    std::data,
+    std::io,
+}
+
+def decode_saved_json(input: Bytes) -> Any
+{
+    try {
+        return data::json_decode(input)
+    } catch error {
+        throw "Saved image input is not valid JSON."
+    }
+}
 
 ## Check saved image data without contacting Docker.
-action check_saved(expected_id: String, expected_platform: String, expected_revision: String) -> Bool
+export action check_saved(expected_id: String, expected_platform: String, expected_revision: String) -> Bool
 {
     effects {
         stdin.read(),
@@ -14,12 +24,7 @@ action check_saved(expected_id: String, expected_platform: String, expected_revi
     }
 
     let input = io::read_stdin(1048576)
-    mut document = {}
-    try {
-        document = data::json_decode(input)
-    } catch error {
-        throw "Saved image input is not valid JSON."
-    }
+    let document = decode_saved_json(input)
     let image = docker::decode_image(document)
     let result = policy::assess(image, expected_id, expected_platform, expected_revision)
     io::write_stdout(data::json_encode(result))

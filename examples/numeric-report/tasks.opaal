@@ -1,10 +1,11 @@
-import './report.opaal' as report
-import project::context as project
-import std::filesystem as fs
-import std::data as data
-export { summarize }
+import {
+    './report.opaal',
+    project::context as project,
+    std::filesystem as fs,
+    std::data,
+}
 
-action summarize() -> Record
+export action summarize() -> Record
 {
     effects {
         filesystem.write(project::evidence),
@@ -14,4 +15,5 @@ action summarize() -> Record
     fs::write_atomic(project::evidence, data::json_encode(result))
     return result
 }
+
 task summarize = summarize

@@ -15,13 +15,13 @@ export def report(counts: List[Int]) -> List[Record]
 
 export def summarize(rows: List[Record]) -> (Int, String)
 {
-    let total = value::length(rows)
-    let label = if total > 0 {
+    let row_count = value::length(rows)
+    let label = if row_count > 0 {
         "review"
     } else {
         "clear"
     }
-    return (total, label)
+    return (row_count, label)
 }
 
 export action verify() -> Int

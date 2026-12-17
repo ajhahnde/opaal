@@ -168,8 +168,7 @@ def policy_change(binary, work, row):
         extra = ('\ndef test_apache() -> Bool\n{\n'
                  '    return policy::checked(0, { comments: [] }, '
                  '{ repository: { license: "Apache-2.0", private: false } }).passed\n}\n')
-        tests.write_bytes(original[tests].replace(b"export { test_pass,", b"export { test_apache, test_pass,")
-                          + extra.encode())
+        tests.write_bytes(original[tests] + extra.encode())
         comparison.write_bytes(original[comparison].replace(b'repository["license"] == "MIT"',
                                 b'repository["license"] in ("MIT", "Apache-2.0")'))
         require(sha(policy) != hashlib.sha256(original[policy]).hexdigest(), "policy edit did not apply")

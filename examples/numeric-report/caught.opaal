@@ -1,3 +1,4 @@
-import './report.opaal' as report
+import './report.opaal'
+
 let result = report::fallback()
 ^printf "fallback=%s\n" {result}

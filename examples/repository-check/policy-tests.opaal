@@ -1,4 +1,4 @@
-import './policy.opaal' as policy
+import './policy.opaal'
 export { test_* }
 
 def manifest() -> Record
@@ -29,7 +29,7 @@ def test_bad_shape() -> Bool
     try {
         let report = policy::checked(0, {}, manifest())
     } catch error {
-        return true
+        return (error.category == "operation" && error.message == "no record field \"comments\"")
     }
     return false
 }

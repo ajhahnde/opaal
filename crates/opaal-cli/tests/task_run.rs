@@ -805,20 +805,22 @@ fn racing_runs_keep_one_exclusive_evidence_owner() {
 #[test]
 fn rewriting_imports_stales_the_plan_before_effects_and_fresh_grouped_execution_keeps_outcomes() {
     let project = Project::new();
-    let old_digest = project.plan("abc123");
     let path = project.0.join("saved-tasks.opaal");
-    let source = fs::read_to_string(&path).unwrap();
-    let old = "import './policy.opaal' as policy\nimport std::docker as docker\nimport std::data as data\nimport std::io as io\n";
-    assert!(source.starts_with(old));
-    fs::write(
-        &path,
-        source.replacen(
-            old,
-            "import {\n    './policy.opaal',\n    std::docker,\n    std::data,\n    std::io,\n}\n",
-            1,
-        ),
-    )
-    .unwrap();
+    let grouped_source = fs::read_to_string(&path).unwrap();
+    let grouped_imports =
+        "import {\n    './policy.opaal',\n    std::docker,\n    std::data,\n    std::io,\n}\n";
+    let body = grouped_source
+        .strip_prefix(grouped_imports)
+        .expect("offline image-check template should start with the grouped imports");
+    let standalone_imports = concat!(
+        "import './policy.opaal' as policy\n",
+        "import std::docker as docker\n",
+        "import std::data as data\n",
+        "import std::io as io\n",
+    );
+    fs::write(&path, format!("{standalone_imports}{body}")).unwrap();
+    let old_digest = project.plan("abc123");
+    fs::write(&path, grouped_source).unwrap();
     let input = fs::read(project.0.join("fixtures/image.json")).unwrap();
     let stale = project.run(&old_digest, &input, true);
     assert_eq!(stale.status.code(), Some(2), "{stale:?}");

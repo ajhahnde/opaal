@@ -1,13 +1,14 @@
-import './policy.opaal' as policy
-import std::docker as docker
-import std::data as data
-import std::io as io
-import project::targets as targets
-import project::tools as tools
-export { check_image }
+import {
+    './policy.opaal',
+    std::docker,
+    std::data,
+    std::io,
+    project::targets,
+    project::tools,
+}
 
 ## Check one available image against explicit delivery expectations.
-action check_image(image: String, expected_id: String, expected_platform: String, expected_revision: String) -> Bool
+export action check_image(image: String, expected_id: String, expected_platform: String, expected_revision: String) -> Bool
 {
     effects {
         process.run(tools::docker),

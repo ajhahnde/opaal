@@ -1,6 +1,6 @@
 # OPAAL source examples
 
-Run the commands below from the repository root with the built OPAAL CLI.
+Run the commands below from the repository root with OPAAL 1.13.0.
 The [development guide](../DEVELOPMENT.md) covers the build and first run.
 See the [language documentation](https://opaal-lang.org/docs/) for a full
 reference.
@@ -8,7 +8,7 @@ reference.
 ## Language foundation
 
 The [language foundation example](language-foundation.opaal) exercises value
-conditionals, typed tuples and indexed iteration.
+conditionals, value-producing matches, typed tuples and indexed iteration.
 
 Loops evaluate the iterable once. Indexed loops accept lists and ascending
 ranges and count from zero, regardless of the first item or range start.
@@ -22,7 +22,7 @@ immutable and scoped to that iteration.
 Use `Number` to accept either `Int` or `Float` in a result, parameter,
 binding, or collection slot. A `List[Number]` can carry both kinds at once.
 The [mixed numeric results example](../tests/golden/source-formatting/number-annotations/after.opaal)
-runs on a development build with Number support.
+runs with OPAAL 1.13.0.
 
 Arithmetic uses the concrete operands. Integer division floors its result.
 For `+`, `-`, `*`, `/`, and `%`, the checker derives these result types
@@ -44,6 +44,17 @@ their meaning. Mixed result branches use the numeric type when their
 destination establishes `Number`. A project task can return `Number`.
 Task inputs use types with exact binding forms, such as the Bool input in
 the [offline example](../tests/golden/source-formatting/number-annotations/project-tasks.opaal).
+From the repository root on Linux x86_64, check both inputs with the supplied
+manifest and tool lock.
+
+```sh
+opaal check --project tests/golden/source-formatting/number-annotations/opaal.toml --task summarize --environment ci --input full=true
+opaal check --project tests/golden/source-formatting/number-annotations/opaal.toml --task summarize --environment ci --input full=false
+```
+
+On Linux AArch64 or macOS arm64, copy the example to a fresh directory and set
+`platform` in `tools.toml` to `aarch64-unknown-linux-gnu` or
+`aarch64-apple-darwin` respectively. Use the copy's manifest in the commands.
 Editor hover shows the resolved annotation. Completion uses the existing
 expression and name contexts.
 
