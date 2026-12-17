@@ -6,12 +6,16 @@ All notable changes to OPAAL are documented here.
 
 ### Added
 
+- Annotate results, parameters, and collection slots with `Number` to accept
+  either `Int` or `Float` and preserve the original numeric type.
 - Use `match` in a binding, return, or other expression to produce a value.
   The checker verifies coverage and checks each arm's result type. Only the
   first matching arm whose guard passes supplies a value.
 
 ### Changed
 
+- Exhaustive Rust matches on `opaal_runtime::module::ValueType` need an arm
+  for `ValueType::Number`. Values use `Value::Int` and `Value::Float`.
 - Expression builtins require an `@` prefix. Use `@status`, `@args`,
   `@env(...)`, `@float(...)`, `@glob(...)`, and `@int(...)`. The old
   spellings are available for lexical declarations. Source checks offer

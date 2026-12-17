@@ -3206,7 +3206,11 @@ impl Evaluator<'_, '_> {
     fn assignment(&mut self, assignment: &Assignment, scope: &mut ScopeStack) -> Eval<()> {
         let name = self.text(assignment.target.name.span()).to_owned();
         self.check_legacy_assignment(&name, scope, assignment.target.span)?;
-        let value = self.expression(&assignment.value, scope)?;
+        let expected = scope
+            .declared_type(&name)
+            .filter(|ty| ty.contains_number())
+            .cloned();
+        let value = self.expression_with_expected(&assignment.value, scope, expected.as_ref())?;
         let hint = self.binding_value_type(&assignment.value, &value, scope);
         scope.assign_admitted(&name, value).map_err(|error| {
             let span = if matches!(error, ScopeError::TypeMismatch { .. }) {
@@ -4386,20 +4390,22 @@ impl Evaluator<'_, '_> {
         while let ExpressionKind::GroupedJob(chain) = expression.kind() {
             expression = crate::module::single_value_expression(chain)?;
         }
-        if !matches!(
-            expression.kind(),
-            ExpressionKind::If(_)
-                | ExpressionKind::Match(_)
-                | ExpressionKind::ListComprehension(_)
-                | ExpressionKind::Slice(_)
-        ) {
+        let value_type = crate::module::substitute_type(
+            self.binding_types.expression_type(expression.span())?,
+            &self.current_type_arguments,
+        );
+        if !value_type.contains_number()
+            && !matches!(
+                expression.kind(),
+                ExpressionKind::If(_)
+                    | ExpressionKind::Match(_)
+                    | ExpressionKind::ListComprehension(_)
+                    | ExpressionKind::Slice(_)
+            )
+        {
             return None;
         }
-        self.binding_types
-            .expression_type(expression.span())
-            .map(|value_type| {
-                crate::module::substitute_type(value_type, &self.current_type_arguments)
-            })
+        Some(value_type)
     }
 
     fn binding_value_type(
@@ -4436,6 +4442,13 @@ impl Evaluator<'_, '_> {
             return Builtin::Args.value_type();
         }
         let name = crate::module::value_name_span(expression).map(|span| self.text(span));
+        if let Some(value_type) = name.and_then(|name| scope.value_type(name)) {
+            let value_type =
+                crate::module::substitute_type(value_type, &self.current_type_arguments);
+            if value_type.contains_number() {
+                return Some(value_type);
+            }
+        }
         if matches!(value, Value::List(_) | Value::Tuple(_)) {
             let retained = self
                 .binding_types
@@ -6057,10 +6070,16 @@ impl Evaluator<'_, '_> {
                 let result_type = overload.map_or(ValueType::Any, |overload| {
                     crate::module::substitute_type(overload.result(), &substitutions)
                 });
+                let broad_abs = operation.implementation()
+                    == crate::operation::StandardOperation::Abs
+                    && self.argument_type(&call.arguments[0], &arguments[0], scope)
+                        == Some(ValueType::Number);
                 self.admit_shape(|| type_arguments.iter().map(shape::Node::Type), span)?;
                 let value = self.execute_operation(&operation, arguments, &type_arguments, span)?;
                 self.admit_value(&value, span)?;
-                let result_type = if operation.implementation().is_math() {
+                let result_type = if broad_abs {
+                    ValueType::Number
+                } else if operation.implementation().is_math() {
                     runtime_value_type(&value).expect("numeric result")
                 } else {
                     result_type
@@ -6123,7 +6142,14 @@ impl Evaluator<'_, '_> {
         }
 
         let explicit_type_arguments: Option<Vec<ValueType>> = if call.type_arguments.is_empty() {
-            None
+            self.binding_types
+                .callable_type_arguments(span)
+                .map(|arguments| {
+                    arguments
+                        .iter()
+                        .map(|ty| crate::module::substitute_type(ty, &self.current_type_arguments))
+                        .collect()
+                })
         } else {
             Some(
                 call.type_arguments
@@ -6151,9 +6177,14 @@ impl Evaluator<'_, '_> {
         }
         let mut arguments = Vec::with_capacity(call.arguments.len());
         for (argument, parameter) in call.arguments.iter().zip(&function.parameters) {
-            let expected =
-                crate::module::substitute_type(&parameter.value_type, &expected_substitutions);
-            let value = self.expression_with_expected(argument, scope, Some(&expected))?;
+            let expected = (!crate::module::has_unbound_type_parameters(
+                &parameter.value_type,
+                &expected_substitutions,
+            ))
+            .then(|| {
+                crate::module::substitute_type(&parameter.value_type, &expected_substitutions)
+            });
+            let value = self.expression_with_expected(argument, scope, expected.as_ref())?;
             let value_type = self.argument_type(argument, &value, scope);
             if explicit_type_arguments.is_none() {
                 infer_argument_type(
@@ -6434,6 +6465,12 @@ impl Evaluator<'_, '_> {
                 substitutions.insert(parameter.name().to_owned(), value_type.clone());
             }
         } else {
+            if let (Some(result_type), Some(expected_result)) = (
+                &function.result_type,
+                expected_result.filter(|ty| ty.contains_number()),
+            ) {
+                infer_runtime_type_value(result_type, expected_result, &mut substitutions);
+            }
             for (parameter, argument) in function.parameters.iter().zip(arguments) {
                 infer_argument_type(
                     &parameter.value_type,

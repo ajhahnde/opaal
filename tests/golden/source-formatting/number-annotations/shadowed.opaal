@@ -1,0 +1,18 @@
+type Number[T] = {
+    value: T,
+}
+
+def keep(value: Number[String]) -> Number[String]
+{
+    return value
+}
+
+def identity[Number](value: Number) -> Number
+{
+    return value
+}
+
+let item: Number[String] = keep(Number { value: "kept" })
+if item.value != identity("kept") {
+    throw "unexpected nominal value"
+}

@@ -2626,6 +2626,7 @@ pub fn validate_input_text(value_type: &ValueType, value: &str) -> Result<(), &'
         | ValueType::Duration
         | ValueType::ByteSize => Err("value has invalid canonical text"),
         ValueType::Any
+        | ValueType::Number
         | ValueType::List(_)
         | ValueType::Tuple(_)
         | ValueType::Unknown

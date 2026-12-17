@@ -17,6 +17,36 @@ tuple arities. Each entry into an indexed or tuple-binding loop consumes an
 evaluation step, even when its body is empty. Index and item bindings are
 immutable and scoped to that iteration.
 
+## Mixed numeric results
+
+Use `Number` to accept either `Int` or `Float` in a result, parameter,
+binding, or collection slot. A `List[Number]` can carry both kinds at once.
+The [mixed numeric results example](../tests/golden/source-formatting/number-annotations/after.opaal)
+runs on a development build with Number support.
+
+Arithmetic uses the concrete operands. Integer division floors its result.
+For `+`, `-`, `*`, `/`, and `%`, the checker derives these result types
+from the operand types.
+
+| Operands in either order | Result type |
+| --- | --- |
+| `Int` and `Int` | `Int` |
+| `Float` and any numeric type | `Float` |
+| `Number` and `Int` or `Number` | `Number` |
+
+Use `@int(value)` for a list index or range endpoint, and `@float(value)`
+for a Float-only operation. `std::math::abs` accepts a Number and preserves
+its concrete type. Interpolation and command argument spread render each
+numeric value with its usual word encoding.
+
+Existing type parameters and nominal declarations named `Number` keep
+their meaning. Mixed result branches use the numeric type when their
+destination establishes `Number`. A project task can return `Number`.
+Task inputs use types with exact binding forms, such as the Bool input in
+the [offline example](../tests/golden/source-formatting/number-annotations/project-tasks.opaal).
+Editor hover shows the resolved annotation. Completion uses the existing
+expression and name contexts.
+
 ## Inline closures for List map
 
 Starting with OPAAL 1.11.0, inline `list::map` closures can infer their types. A

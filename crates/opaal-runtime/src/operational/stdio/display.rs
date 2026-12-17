@@ -184,6 +184,7 @@ impl Display<'_> {
             | ValueType::Bool
             | ValueType::Int
             | ValueType::Float
+            | ValueType::Number
             | ValueType::String
             | ValueType::Bytes
             | ValueType::Path

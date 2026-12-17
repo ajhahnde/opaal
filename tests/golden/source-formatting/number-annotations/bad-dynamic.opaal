@@ -1,0 +1,11 @@
+def opaque(value: Any) -> Any
+{
+    return value
+}
+
+def invalid() -> Number
+{
+    return opaque("wrong")
+}
+
+(invalid())

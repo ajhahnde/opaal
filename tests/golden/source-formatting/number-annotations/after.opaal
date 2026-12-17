@@ -1,0 +1,42 @@
+import std::math as math
+
+def selected(full: Bool) -> Number
+{
+    if full {
+        return 2
+    }
+    return 2.5
+}
+
+def via_if(full: Bool) -> Number
+{
+    return (if full {
+        2
+    } else {
+        2.5
+    })
+}
+
+def via_match(full: Bool) -> Number
+{
+    return (match full {
+        true => {
+            2
+        }
+        false => {
+            2.5
+        }
+    })
+}
+
+mut results: List[Number] = [selected(true), via_if(false)]
+results[0] = via_match(true)
+let negative: Number = -results[0]
+
+if 5 / results[0] != 2 || 5 / results[1] != 2.0 || math::abs(negative) != 2 {
+    throw "unexpected numeric result"
+}
+
+if @int(via_match(false)) != 2 {
+    throw "unexpected conversion"
+}

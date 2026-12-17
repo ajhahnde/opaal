@@ -1,0 +1,11 @@
+def selected(full: Bool) -> Any
+{
+    if full {
+        return 2
+    }
+    return 2.5
+}
+
+if 5 / selected(true) != 2 || 5 / selected(false) != 2.0 {
+    throw "unexpected division"
+}

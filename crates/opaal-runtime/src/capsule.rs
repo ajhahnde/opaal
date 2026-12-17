@@ -31,7 +31,7 @@ use crate::{
 
 const MAGIC: &[u8; 8] = b"OPAALCAP";
 const COMPLETION_MAGIC: &[u8; 8] = b"OPAALEND";
-const VERSION: u16 = 5;
+const VERSION: u16 = 6;
 const MAX_CAPSULE_DEPTH: usize = 64;
 const MAX_CAPSULE_ITEMS: usize = 1_000_000;
 pub const MAX_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
@@ -1755,6 +1755,7 @@ fn encode_value_type_at(
         ValueType::Bool => 2,
         ValueType::Int => 3,
         ValueType::Float => 4,
+        ValueType::Number => 23,
         ValueType::String => 5,
         ValueType::Bytes => 6,
         ValueType::Path => 7,
@@ -1856,6 +1857,7 @@ fn decode_value_type(decoder: &mut Decoder<'_>, depth: usize) -> Result<ValueTyp
         }
         21 => ValueType::Unknown,
         22 => ValueType::EmptyList,
+        23 => ValueType::Number,
         tag => return Err(CapsuleError::new(format!("unknown capsule type tag {tag}"))),
     })
 }
@@ -2323,6 +2325,34 @@ mod tests {
             Completion::Value(value) if value == Value::list(vec![Value::Int(1)])
         ));
 
+        let decoded = round_trip(
+            "type Box[T: Equal] = { value: T }\n\
+             def wrap[T: Equal](value: T) -> Box[T] { return Box { value: value } }\n\
+             let scalar: Number = 2\nlet items: List[Number] = [scalar, 2.5]\n\
+             let boxed = wrap(items)\n\
+             def process(value: Number) -> (Number, List[Number], Box[List[Number]]) {\n\
+                 return (scalar + value, items, boxed)\n\
+             }",
+        );
+        let scope = decoded.scope();
+        let list_type = ValueType::List(Box::new(ValueType::Number));
+        assert_eq!(scope.declared_type("scalar"), Some(&ValueType::Number));
+        assert_eq!(scope.declared_type("items"), Some(&list_type));
+        let fraction = Value::Float(FiniteFloat::new(0.5).unwrap());
+        let Completion::Value(Value::Tuple(result)) =
+            apply(scope.get("process").unwrap(), &[fraction]).unwrap()
+        else {
+            panic!("restored callable must produce a tuple");
+        };
+        assert!(matches!(&result[0], Value::Float(value) if value.get() == 2.5));
+        assert!(matches!(&result[1], Value::List(items) if matches!(
+            items.as_ref(), [Value::Int(2), Value::Float(value)] if value.get() == 2.5
+        )));
+        let Value::NominalRecord(boxed) = &result[2] else {
+            panic!("restored callable must retain the nominal identity");
+        };
+        assert_eq!(boxed.type_arguments(), &[list_type]);
+
         for definition in [
             "action callback(x: Int) -> Int { effects {}  x }",
             "action callback(x: Int) -> Int { effects { clock.wall, }  x }",
@@ -2724,9 +2754,17 @@ mod tests {
 
         assert!(decode_background_capsule(&wire[..wire.len() - 1]).is_err());
 
-        let mut wrong_version = wire.clone();
-        wrong_version[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&1u16.to_le_bytes());
-        assert!(decode_background_capsule(&wrong_version).is_err());
+        for version in [VERSION - 1, VERSION + 1] {
+            let mut wrong_version = wire.clone();
+            wrong_version[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&version.to_le_bytes());
+            assert!(decode_background_capsule(&wrong_version).is_err());
+        }
+        assert!(decode_value_type(&mut Decoder::new(&[u8::MAX]), 0).is_err());
+        let mut nested_type = vec![10; MAX_CAPSULE_DEPTH];
+        nested_type.push(23);
+        assert!(decode_value_type(&mut Decoder::new(&nested_type), 0).is_ok());
+        nested_type.insert(0, 10);
+        assert!(decode_value_type(&mut Decoder::new(&nested_type), 0).is_err());
 
         let mut wrong_length = wire.clone();
         wrong_length[MAGIC.len() + 2..18].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -2843,9 +2881,11 @@ mod tests {
         );
 
         assert!(decode_supervisor_completion(&wire[..wire.len() - 1]).is_err());
-        let mut wrong_version = wire;
-        wrong_version[COMPLETION_MAGIC.len()..COMPLETION_MAGIC.len() + 2]
-            .copy_from_slice(&1u16.to_le_bytes());
-        assert!(decode_supervisor_completion(&wrong_version).is_err());
+        for version in [VERSION - 1, VERSION + 1] {
+            let mut wrong_version = wire.clone();
+            wrong_version[COMPLETION_MAGIC.len()..COMPLETION_MAGIC.len() + 2]
+                .copy_from_slice(&version.to_le_bytes());
+            assert!(decode_supervisor_completion(&wrong_version).is_err());
+        }
     }
 }

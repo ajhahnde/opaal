@@ -8,7 +8,7 @@ use opaal_runtime::builtin::standard_registry;
 use opaal_runtime::help::{ModuleHelpCatalog, ModuleHelpKind};
 use opaal_runtime::module::{
     ModuleCanonicalizer, ModuleId, ModuleOrigin, ModulePathError, ModuleProgramLoader,
-    ModuleSourceError, ModuleSourceLoader,
+    ModuleSourceError, ModuleSourceLoader, ValueType,
 };
 use opaal_runtime::query::SemanticHover;
 
@@ -320,6 +320,101 @@ fn selected_module_aliases_generics_and_variant_patterns_share_defining_identiti
             .path(),
         Path::new("/work/model.opaal")
     );
+}
+
+#[test]
+fn number_is_an_unqualified_fallback_after_declared_types() {
+    let modules = FakeModules::default()
+        .maps("/work/main.opaal", "/work/main.opaal")
+        .maps("/work/local.opaal", "/work/local.opaal")
+        .maps("/work/numeric.opaal", "/work/numeric.opaal")
+        .contains(
+            "/work/main.opaal",
+            "import './local.opaal' as model\n\
+             import './local.opaal'::{Number}\n\
+             import './numeric.opaal' as numeric\n\
+             def selected(value: Number[Int]) -> model::Number[Int] { return value }\n\
+             def generic[Number](value: Number) -> Number { return value }\n\
+             let nominal = selected(Number { value: 1 })\n\
+             let builtin = numeric::identity(2.5)\n\
+             let text = generic('keeps String')\n",
+        )
+        .contains(
+            "/work/local.opaal",
+            "export { Number }\n\
+             type Number[T] = { value: T }\n\
+             def local(value: Number[Int]) -> Number[Int] { return value }\n",
+        )
+        .contains(
+            "/work/numeric.opaal",
+            "export { identity }\n\
+             def identity(value: Number) -> Number { return value }\n",
+        );
+    let program = ModuleProgramLoader::new(&modules, &modules)
+        .load(Path::new("/work/main.opaal"))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let root = program.graph().root();
+    let types = program.types();
+    let local = program.aliases().alias(root, "model").unwrap().target();
+    let numeric = program.aliases().alias(root, "numeric").unwrap().target();
+    let selected = &types.functions(root)[0];
+    let ValueType::Nominal { id, arguments } = selected.result() else {
+        panic!("qualified reference must resolve to the declaration");
+    };
+    assert_eq!(id.module(), local);
+    assert_eq!(id.name(), "Number");
+    assert_eq!(arguments, &[ValueType::Int]);
+    assert_eq!(selected.parameters()[0].value_type(), selected.result());
+    assert_eq!(types.functions(local)[0].result(), selected.result());
+    assert_eq!(
+        types.functions(root)[1].result(),
+        &ValueType::TypeParameter("Number".to_owned())
+    );
+    assert_eq!(types.functions(numeric)[0].result(), &ValueType::Number);
+}
+
+#[test]
+fn number_references_preserve_nominal_arity_and_visibility() {
+    for (imports, annotation, expected) in [
+        ("", "Number[Int]", "SIG002"),
+        (
+            "import './model.opaal' as model\n",
+            "model::Number",
+            "SIG001",
+        ),
+        ("type Number[T] = { value: T }\n", "Number", "SIG002"),
+        (
+            "import './model.opaal'::{Container as Number}\n",
+            "Number",
+            "SIG002",
+        ),
+    ] {
+        let modules = FakeModules::default()
+            .maps("/work/main.opaal", "/work/main.opaal")
+            .maps("/work/model.opaal", "/work/model.opaal")
+            .contains(
+                "/work/model.opaal",
+                "export { Container }\n\
+                 type Number = { value: Int }\n\
+                 type Container[T] = { value: T }\n",
+            )
+            .contains(
+                "/work/main.opaal",
+                &format!("{imports}def identity(value: {annotation}) -> Any {{ return value }}\n"),
+            );
+        let report =
+            ModuleProgramLoader::new(&modules, &modules).analyze(Path::new("/work/main.opaal"));
+        assert!(report.program().is_none(), "{annotation} must be rejected");
+        assert!(
+            report.issues().iter().any(|issue| issue
+                .error()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code() == expected)),
+            "{annotation} must report {expected}: {:?}",
+            report.issues()
+        );
+    }
 }
 
 #[test]

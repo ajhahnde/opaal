@@ -1717,6 +1717,71 @@
       "sha256": "6de0675a052072ce76122f886a4b66dcb84459b0caf2c065223955d17dcea7a4"
     },
     {
+      "path": "tests/golden/source-formatting/number-annotations/after.opaal",
+      "role": "positive",
+      "reason": "Mixed Number returns, contextual selections, list replacement and numeric operations.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "1970cebf1ce47870d051b8f7e6e78029f638d7165939f1c5d81817fce5766e01"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",
+      "role": "positive",
+      "reason": "Portable Number annotation with both runtime outcomes for toolchain compatibility checks.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "547726b75e984e76fa8ebfc5df9acd716693a4cfbe5ec8cdbe883910c1217a3f"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-dynamic.opaal",
+      "role": "runtime-negative",
+      "reason": "Nonnumeric dynamic function result fails at the declared Number boundary.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "0a4f8cc6014979c1c647e5ebec5b306eab8fa34b77b93d8c39554daca9a0fabd"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-result.opaal",
+      "role": "semantic-negative",
+      "reason": "Known nonnumeric selection arm fails the contextual Number check.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "c89485af9e64a6b93dc29eee3b1019fae2219bde0c6e92a789a06e736b3e2c5a"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/before.opaal",
+      "role": "positive",
+      "reason": "Existing Any-based mixed numeric workaround used for compatibility checks.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "be01b9e11f609e65ad8ea0e4ee0c4c96b1c668777ccffd2f64c3ae5039391111"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/project-tasks.opaal",
+      "role": "positive",
+      "reason": "Offline task with a Bool input and a concrete numeric result.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "dae88c47bc159de10ef6c9476e6952467e8bad7c9cfaf54bd234ed1c0b8b1454"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/raw-input.opaal",
+      "role": "noncanonical",
+      "reason": "Header braces keep declarations open during line-submitted interactive input.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "3857a48f555108c1fcd97790157e24455254598e58caec4a12f2756b9e9969a0",
+      "format_diagnostic": "FMT001",
+      "format_message": "source is not canonically formatted"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/shadowed.opaal",
+      "role": "positive",
+      "reason": "Declared nominal and generic Number identities preserved on old and supporting toolchains.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "38f41715421b572839a0c2b31f5b17e2607bce49ce372274906bc494a9daf6d0"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/unsupported-input.opaal",
+      "role": "refused",
+      "reason": "Project task Number input has no exact text binding form.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "f5591232a375f837bb4dffc0ee89927e70b2d8282d56074c3854c054f03fe7b6"
+    },
+    {
       "path": "tests/golden/source-formatting/project/legacy-tasks.opaal",
       "role": "noncanonical",
       "reason": "Frozen legacy/canonical project, effect declaration or body/comment migration pair; qualification checks exact bytes and unchanged project semantics.",
@@ -3062,8 +3127,8 @@
     },
     {
       "path": "ci/check_docs.py",
-      "sha256": "a04fe0074c68c0e99c7b094f605004f872d011b56beabfab0719a9ff7cc1a8b9",
-      "source_markers": 11,
+      "sha256": "176cbd991a52d1f4c9f56c57e7127df19af3fc864dfa82738389c2a767670955",
+      "source_markers": 12,
       "constructors_or_assertions": [
         "check_examples",
         "check_guides",
@@ -3213,8 +3278,8 @@
     },
     {
       "path": "ci/package_source_formatting.py",
-      "sha256": "31a804c0874b05a6ca94f756faa6301c5d2d23d89057a2f4e17527f3eab35c62",
-      "source_markers": 213,
+      "sha256": "3845378be39d0baa431a016f78f7f2ee2d14f6a394cfd8aab90198b293ff6594",
+      "source_markers": 222,
       "constructors_or_assertions": [
         "main",
         "module constants/imports"
@@ -3489,8 +3554,8 @@
     },
     {
       "path": "ci/qualify_source_formatting.py",
-      "sha256": "deebf46f15806ae0d97441fe949991fcd368dd83fd4cba5de67e85145977ca89",
-      "source_markers": 571,
+      "sha256": "bc0f1448962ac621711f4c7a40a5d919c886dd89fff2f7e5adb7990d6bb14bea",
+      "source_markers": 598,
       "constructors_or_assertions": [
         "action_declarations",
         "action_position",
@@ -3514,6 +3579,7 @@
         "inline_export_projects",
         "inline_export_queries",
         "inline_module_exports",
+        "inspect",
         "invoke",
         "list_comprehensions",
         "list_literal_spread",
@@ -3527,6 +3593,8 @@
         "match_queries",
         "module constants/imports",
         "normalized_artifact",
+        "number_annotations",
+        "number_queries",
         "opened",
         "plan",
         "position",
@@ -3542,11 +3610,13 @@
         "send",
         "slice_queries",
         "source_range",
+        "source_run",
         "span",
         "terminal_continuation",
         "tests",
         "typed_tuples",
         "units",
+        "update",
         "verify_contract"
       ],
       "role": "source-infrastructure",
@@ -4732,7 +4802,7 @@
     },
     {
       "path": "crates/opaal-lsp/src/query.rs",
-      "sha256": "52e5afffa5db31a02d190d6f491d90045f0f84833cdf3128b770d82b664d7bba",
+      "sha256": "e14d51b9a39e1dd44a05378f508b5691749bf64d154affcbfc2c235a88d36ce0",
       "source_markers": 1,
       "constructors_or_assertions": [
         "request_source"
@@ -5253,8 +5323,8 @@
     },
     {
       "path": "crates/opaal-runtime/src/capsule.rs",
-      "sha256": "f012de3ec1eb12e27f1595b3938c656b08d2d2f49150e7ff501d91c6eb9ee6cd",
-      "source_markers": 31,
+      "sha256": "4332e2234f6faabefad99b53ec5689eabb056efe616291c2382059f9f7e6bbac",
+      "source_markers": 32,
       "constructors_or_assertions": [
         "capsule_capture_and_completion_preserve_legacy_and_bound_tuple_links",
         "capsule_preserves_capture_limits_above_the_u32_range",
@@ -5262,6 +5332,7 @@
         "decode_callable",
         "decode_source",
         "load",
+        "process",
         "reconstructed_callbacks_keep_operation_aliases_and_callable_kind",
         "typed_capsule_round_trips_native_state_and_value_families"
       ],
@@ -5271,7 +5342,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval.rs",
-      "sha256": "9ae9a266346cfa846f1168f3ec334c0b9d0f84cdf8e2da86efcb5769b0eb1198",
+      "sha256": "5eaeaf0d2b08244ae0c47ded1b3b18a45cdf03cb1c23fa56933e272d2025ce81",
       "source_markers": 22,
       "constructors_or_assertions": [
         "ambient_process_policy_propagates_into_lazy_transform_closures",
@@ -5441,7 +5512,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/module.rs",
-      "sha256": "50f4da896847749eeb9649b143506fa3b8fd09904852541ab63197c02984e5f5",
+      "sha256": "05ec5ed617fd1f7b4f6625cdd9e4259b7f0e3d7323d335fbde3a91fed482e19c",
       "source_markers": 22,
       "constructors_or_assertions": [
         "analyze_interactive_with_control",
@@ -5962,7 +6033,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/list_literal_spread.rs",
-      "sha256": "48a1ca5ee758b9301e7fb896d248022df98ef23302d97ce61527e591045c6ef8",
+      "sha256": "197f7c043b2068bacc441d9181a32c498c55a3f4a4d164629d85bc18e017271c",
       "source_markers": 6,
       "constructors_or_assertions": [
         "both_evaluation_paths_preserve_generic_expected_empty_and_declared_evidence",
@@ -5989,10 +6060,12 @@
     },
     {
       "path": "crates/opaal-runtime/tests/numeric_dispatch.rs",
-      "sha256": "c98980ed4e12ac816ef449878fbf9360c3e29652ce79204e9f795895ed9d8870",
-      "source_markers": 2,
+      "sha256": "02d7bec70d1981e1b4645658d5cc83978c11fd4735e2d49abb6cb0c0f5eedbee",
+      "source_markers": 4,
       "constructors_or_assertions": [
-        "aliases_callbacks_length_and_argument_order_preserve_released_contracts"
+        "aliases_callbacks_length_and_argument_order_preserve_released_contracts",
+        "number_arithmetic_and_absolute_value_keep_the_concrete_family",
+        "number_arithmetic_infers_the_result_for_each_operand_order"
       ],
       "role": "mixed-test-buffers",
       "reason": "Retain complete, legacy, invalid and incomplete source buffers and their source-position assertions; canonical output is asserted only by formatting owners.",
@@ -6047,15 +6120,21 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_modules.rs",
-      "sha256": "132a236998d419a5bb4370603fca8b93389eeb84b73af1fba1d4c15d4612cd18",
-      "source_markers": 118,
+      "sha256": "efc56d692d8ef932d550cd1235409d503826faf489ee998b4b6cf4d94e98e408",
+      "source_markers": 144,
       "constructors_or_assertions": [
         "aliases_reexports_and_nominal_types_keep_one_identity_and_provenance",
+        "generic",
         "grouped_conflicts_keep_both_locations_and_distinct_aliases_share_the_target",
+        "identity",
+        "local",
         "member_imports_reject_missing_private_and_duplicate_names",
+        "number_is_an_unqualified_fallback_after_declared_types",
+        "number_references_preserve_nominal_arity_and_visibility",
         "prefix_exports_are_source_local_whole_file_and_keep_concrete_navigation",
         "prefix_no_match_and_overlap_diagnostics_cover_both_original_selectors",
         "qualified_and_selected_facade_calls_keep_original_effects_and_navigation",
+        "selected",
         "selected_exports_keep_original_value_function_and_nominal_identity",
         "selected_module_aliases_generics_and_variant_patterns_share_defining_identities",
         "selected_operations_share_pipeline_dispatch_and_editor_metadata"
@@ -6145,12 +6224,17 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_types.rs",
-      "sha256": "bf1a8dbbb9060f105146ab7b15f838e376d96e7abb7df5a5c7e049baa901d850",
-      "source_markers": 4,
+      "sha256": "9ee185d15b3c78e6b5e804305d029d762aea28897dfce0eb444118795b5439b4",
+      "source_markers": 12,
       "constructors_or_assertions": [
+        "accept",
         "constructors_and_patterns_share_nominal_semantic_queries_through_reexports",
         "cross_module_nominal_annotations_keep_one_semantic_identity",
-        "named_function_signatures_expose_only_empty_downstream_slots"
+        "dynamic",
+        "fail",
+        "measure",
+        "named_function_signatures_expose_only_empty_downstream_slots",
+        "number_context_rejects_known_non_numeric_children_and_open_matches"
       ],
       "role": "mixed-test-buffers",
       "reason": "Retain complete, legacy, invalid and incomplete source buffers and their source-position assertions; canonical output is asserted only by formatting owners.",
@@ -6470,7 +6554,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/spread.rs",
-      "sha256": "fed7abfcc011789ca2ad74970315ed270b9b57825934b343f7cc283a4e0e7a50",
+      "sha256": "885af38d13480c5300438e1efbbfad2c6ebb0d1a97e61d2adf2b54c4d823196c",
       "source_markers": 2,
       "constructors_or_assertions": [
         "source"
@@ -10159,6 +10243,69 @@
         "parser"
       ],
       "sha256": "6de0675a052072ce76122f886a4b66dcb84459b0caf2c065223955d17dcea7a4"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/after.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "1970cebf1ce47870d051b8f7e6e78029f638d7165939f1c5d81817fce5766e01"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "547726b75e984e76fa8ebfc5df9acd716693a4cfbe5ec8cdbe883910c1217a3f"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-dynamic.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "0a4f8cc6014979c1c647e5ebec5b306eab8fa34b77b93d8c39554daca9a0fabd"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-result.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "c89485af9e64a6b93dc29eee3b1019fae2219bde0c6e92a789a06e736b3e2c5a"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/before.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "be01b9e11f609e65ad8ea0e4ee0c4c96b1c668777ccffd2f64c3ae5039391111"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/project-tasks.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "dae88c47bc159de10ef6c9476e6952467e8bad7c9cfaf54bd234ed1c0b8b1454"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/raw-input.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "3857a48f555108c1fcd97790157e24455254598e58caec4a12f2756b9e9969a0"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/shadowed.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "38f41715421b572839a0c2b31f5b17e2607bce49ce372274906bc494a9daf6d0"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/unsupported-input.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "f5591232a375f837bb4dffc0ee89927e70b2d8282d56074c3854c054f03fe7b6"
     },
     {
       "path": "tests/golden/source-formatting/project/legacy-tasks.opaal",
