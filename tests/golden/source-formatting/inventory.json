@@ -3554,7 +3554,7 @@
     },
     {
       "path": "ci/qualify_source_formatting.py",
-      "sha256": "9478cebdf3debdec40fa77017d400c47d5e216a08267840c5bcec432e0158f3d",
+      "sha256": "43f758b14deb9c04643bfce37f35b838139c878cb66e99d292a15d3809e77ef1",
       "source_markers": 597,
       "constructors_or_assertions": [
         "action_declarations",
@@ -4737,7 +4737,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/task_run.rs",
-      "sha256": "24529914dfbd5af04cac9eb2eea36cfc8021436ab67d65e6e3034e9e2eb4a113",
+      "sha256": "17cd47e39784dcc80be50a3fe885c8e74a930b03d892995718fd9198e8763730",
       "source_markers": 17,
       "constructors_or_assertions": [
         "accepted_task_keeps_scalar_evidence_and_omits_tuple_digests",

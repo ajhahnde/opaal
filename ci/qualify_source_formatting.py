@@ -327,16 +327,18 @@ def concise_imports(run, work: Path, fixtures: Path) -> dict:
     success(run("project", "init", "--example", "image-check", "--destination", project,
                 "--environment", "offline"), "offline import project")
     source = project / "saved-tasks.opaal"
-    old_imports = ("import './policy.opaal' as policy\nimport std::docker as docker\n"
-                   "import std::data as data\nimport std::io as io\n")
-    original = source.read_text()
-    require(original.startswith(old_imports), "offline example imports changed")
-    baseline_imports = old_imports + "import project::context as context\nimport project::tools as locked\n"
-    grouped_imports = ("import {\n    './policy.opaal',\n    std::docker,\n    std::data,\n"
-                       "    std::io,\n    project::context,\n    project::tools as locked,\n}\n")
+    template_imports = "import {\n    './policy.opaal',\n    std::docker,\n    std::data,\n    std::io,\n}\n"
+    grouped_source = source.read_text()
+    require(grouped_source.startswith(template_imports), "offline example grouped imports changed")
+    body = grouped_source.removeprefix(template_imports)
+    baseline_imports = ("import './policy.opaal' as policy\nimport std::docker as docker\n"
+                        "import std::data as data\nimport std::io as io\n"
+                        "import project::context as context\nimport project::tools as locked\n")
+    grouped_imports = (template_imports.removesuffix("}\n") +
+                       "    project::context,\n    project::tools as locked,\n}\n")
     checks, inspections, listings = [], [], []
     for imports in (baseline_imports, grouped_imports):
-        source.write_text(original.replace(old_imports, imports, 1))
+        source.write_text(imports + body)
         success(run("check", "policy-tests.opaal", cwd=project), "offline policy check")
         success(run("test", "policy-tests.opaal", cwd=project), "offline policy tests")
         success(run("format", "--check", "saved-tasks.opaal", cwd=project), "offline canonical bytes")
