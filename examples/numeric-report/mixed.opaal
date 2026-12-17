@@ -1,2 +1,3 @@
-import std::math as math
+import std::math
+
 let result = math::min(1, 2.0)

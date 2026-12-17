@@ -1,13 +1,43 @@
-import './policy.opaal' as policy
-import project::tools as tools
-import project::context as project
-import std::process as process
-import std::filesystem as fs
-import std::data as data
-import std::io as io
-export { check_repository }
+import {
+    './policy.opaal',
+    project::tools as tools,
+    project::context as project,
+    std::process,
+    std::filesystem as fs,
+    std::data,
+    std::io,
+}
 
-action check_repository(script: Path, manifest: Path) -> Bool
+def decode_findings(output: Bytes) -> Any
+{
+    try {
+        return data::json_decode(output)
+    } catch error {
+        throw "Checker output is invalid."
+    }
+}
+
+def decode_manifest(input: Bytes) -> Any
+{
+    try {
+        return data::toml_decode(input)
+    } catch error {
+        throw "Repository manifest is invalid."
+    }
+}
+
+def assess_output(status: Int, output: Bytes, manifest: Bytes) -> Record
+{
+    let findings = decode_findings(output)
+    let document = decode_manifest(manifest)
+    try {
+        return policy::checked(status, findings, document)
+    } catch error {
+        throw "Repository policy input is invalid."
+    }
+}
+
+export action check_repository(script: Path, manifest: Path) -> Bool
 {
     effects {
         process.run(tools::checker),
@@ -22,27 +52,11 @@ action check_repository(script: Path, manifest: Path) -> Bool
     if before != after {
         throw "Script changed during acquisition."
     }
-    if result.status.code != 0 && result.status.code != 1 {
+    let status = result.status.code
+    if status != 0 && status != 1 {
         throw "Checker acquisition failed."
     }
-    mut findings = {}
-    try {
-        findings = data::json_decode(result.stdout)
-    } catch error {
-        throw "Checker output is invalid."
-    }
-    mut document = {}
-    try {
-        document = data::toml_decode(manifest_bytes)
-    } catch error {
-        throw "Repository manifest is invalid."
-    }
-    mut report = {}
-    try {
-        report = policy::checked(result.status.code, findings, document)
-    } catch error {
-        throw "Repository policy input is invalid."
-    }
+    let report = assess_output(status, result.stdout, manifest_bytes)
     io::write_stdout(data::json_encode(report))
     return report.passed
 }

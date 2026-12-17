@@ -1,14 +1,13 @@
 # Repository checks with a pinned native tool
 
-The action sources use one outer body with a first static effects prologue and
-comma-separated requests. They require OPAAL 1.9.0 or later; when upgrading
-from detached effects blocks, migrate the source and regenerate and explicitly
-accept plans before executing it. Migrated projects require `>=1.9.0,<2.0.0`.
+The example projects require OPAAL `>=1.13.0,<2.0.0`. The saved route works on
+macOS arm64, Linux x86_64 and Linux AArch64. Live native execution requires
+Linux x86_64 or AArch64 and an independently qualified ShellCheck executable.
+Setup never installs, discovers, downloads or launches a checker.
 
-Requires OPAAL >=1.9.0,<2.0.0. The saved route works on macOS arm64, Linux
-x86_64 and Linux AArch64; live native execution requires Linux x86_64 or AArch64. Supply an independently
-qualified ShellCheck executable for the live route. Setup never installs,
-discovers, downloads or launches a checker.
+`opaal project init` copies the templates embedded in the binary you run. To
+generate the templates from this checkout, build its CLI and put that binary
+first on `PATH` for the commands below.
 
 `policy.opaal` combines bounded ShellCheck JSON findings with TOML repository
 policy. A clean script alone cannot pass an unacceptable repository policy.

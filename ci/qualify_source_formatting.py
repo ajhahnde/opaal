@@ -683,8 +683,8 @@ def number_annotations(run, work: Path, fixtures: Path, target: str) -> dict:
     lock = (directory / "tools.toml").read_text()
     require(lock.count("x86_64-unknown-linux-gnu") == 1, "Number tool lock template differs")
     (project / "tools.toml").write_text(lock.replace("x86_64-unknown-linux-gnu", triple))
-    tasks = project / "tasks.opaal"
-    shutil.copyfile(directory / "project-tasks.opaal", tasks)
+    tasks = project / "project-tasks.opaal"
+    shutil.copyfile(directory / tasks.name, tasks)
 
     def invoke(*args):
         return run(*args, cwd=project)

@@ -1,11 +1,8 @@
 export let [minimum, maximum] = [2, 5]
 let adjustment = 1
 
-## Check a value against the configured range.
+## Accept values from minimum plus the private adjustment through maximum, inclusive.
 export def accepts(value: Int) -> Bool
 {
-    if value < minimum + adjustment {
-        return false
-    }
-    return value <= maximum
+    return (value >= minimum + adjustment && value <= maximum)
 }

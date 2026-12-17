@@ -123,11 +123,12 @@ fn ready_view_matches_static_check_and_preserves_sources() {
 fn multiple_controls_version_and_host_findings_are_safe() {
     let project = Project::new();
     let manifest = fs::read_to_string(project.0.join("opaal.toml")).unwrap();
-    fs::write(
-        project.0.join("opaal.toml"),
-        manifest.replace(">=1.9.0,<2.0.0", ">=99.0.0"),
-    )
-    .unwrap();
+    let incompatible = manifest.replace(">=1.13.0,<2.0.0", ">=99.0.0");
+    assert_ne!(
+        incompatible, manifest,
+        "expected the example version requirement"
+    );
+    fs::write(project.0.join("opaal.toml"), incompatible).unwrap();
     fs::write(
         project.0.join("offline-authority.toml"),
         "PRIVATE_CANARY = { malformed\n",

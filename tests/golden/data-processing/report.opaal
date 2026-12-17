@@ -35,7 +35,7 @@ def build(document: Record) -> Record
     let pending = list::filter[Record](jobs, {|job: Record| -> Bool job.status != "completed"})
     let ordered = list::sort_by[Record, String](failures, {|job: Record| -> String job.name})
     let selected = list::take[Record](ordered, 10)
-    let count = list::fold[Record, Int](failures, 0, {|n: Int, job: Record| -> Int n + 1})
+    let count = value::length[Record](failures)
     return ({ total: value::length[Record](jobs), failed: count, pending: value::length[Record](pending), failures: selected })
 }
 

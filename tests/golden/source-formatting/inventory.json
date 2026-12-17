@@ -66,14 +66,14 @@
       "role": "runtime-negative",
       "reason": "The checker accepts the source; executing the rethrown math domain error fails under the numeric qualification assertions.",
       "assertion": "ci/qualify_numeric_operations.py",
-      "sha256": "0d0d5e164dda833f1ac2ee8e1472b0547af97da8cb15c22b0e8ad74127983fea"
+      "sha256": "3d4fa29cbb0369a704a978a039bdab932e97adaf9b698ba6b53cdd601b383494"
     },
     {
       "path": "examples/numeric-report/mixed.opaal",
       "role": "semantic-negative",
       "reason": "Numeric workflow example; domain/type refusals remain negative; no effect executes during format.",
       "assertion": "ci/qualify_numeric_operations.py",
-      "sha256": "fa06eacc102905b17d68e69a8f66053201e54fab55309b50aea14a68beff39f3"
+      "sha256": "61f48e6a14176332ab38708f4118b3fab439eba6fee0ecc459dbf7c5483ec92a"
     },
     {
       "path": "examples/numeric-report/report.opaal",
@@ -1721,7 +1721,7 @@
       "role": "positive",
       "reason": "Mixed Number returns, contextual selections, list replacement and numeric operations.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "1970cebf1ce47870d051b8f7e6e78029f638d7165939f1c5d81817fce5766e01"
+      "sha256": "035843a07e31091bda1c635b374cfb862b3946ead906f586983ca8cbb98bc6a9"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",
@@ -3311,7 +3311,7 @@
     },
     {
       "path": "ci/qualify_controlled_native_tools.py",
-      "sha256": "118c32e75435c7d3253587fe54b7de8fe1267d02a972d7dd8ccee332316eee4e",
+      "sha256": "9ea43c69ea30ed8c39cb0a16d4acd3d93d173587f5dda9d4ed9673e99393763b",
       "source_markers": 29,
       "constructors_or_assertions": [
         "accepted",
@@ -3356,7 +3356,7 @@
     },
     {
       "path": "ci/qualify_docker_image_checks.py",
-      "sha256": "36039a3cedd9a052804afd43737a1ed162402b918e59a28aacb6ad164292a13f",
+      "sha256": "6516d25b52e0fb191a110b243628a76f138b507e4442770eb1c8f9a02435a3cd",
       "source_markers": 26,
       "constructors_or_assertions": [
         "accepted_run",
@@ -3554,8 +3554,8 @@
     },
     {
       "path": "ci/qualify_source_formatting.py",
-      "sha256": "bc0f1448962ac621711f4c7a40a5d919c886dd89fff2f7e5adb7990d6bb14bea",
-      "source_markers": 598,
+      "sha256": "9478cebdf3debdec40fa77017d400c47d5e216a08267840c5bcec432e0158f3d",
+      "source_markers": 597,
       "constructors_or_assertions": [
         "action_declarations",
         "action_position",
@@ -4591,7 +4591,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/project_doctor.rs",
-      "sha256": "944e75e6a6f809a0be483e43865c4df7f0cc6398e2422f3d91eaa80b210c28a2",
+      "sha256": "ca21fda20b48bb12b69c8cfa1398ea802096e61b4b9af7144165c5b93736f526",
       "source_markers": 4,
       "constructors_or_assertions": [
         "cli_does_not_read_streamed_stdin_or_execute_initializers",
@@ -4627,7 +4627,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/project_preparation.rs",
-      "sha256": "244888ae74d28ef9783f532d473af490d29f3b431d41d9882ed46640766dbd5c",
+      "sha256": "d2c323c95425aa1f415be503e8ccefc2ffbc73cb33a48637cd91d0c6db6b7934",
       "source_markers": 4,
       "constructors_or_assertions": [
         "fixed_offline_assets_match_maintained_sources_and_private_modes"
@@ -9837,14 +9837,14 @@
       "targets": [
         "parser"
       ],
-      "sha256": "719fa15d496f8a6e0e9789b92b7317ec79704e5bd7b826d274e0fca44d17dea9"
+      "sha256": "5ca648b3c528b1d971e71ed266e95e16096508b394e90d79bb69198dc30a66fe"
     },
     {
       "path": "tests/golden/source-formatting/list-comprehensions/report.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "1821ca284c53cf839a63c24cc8d948850fa5e9d968a518de98b96c4c55ce2bfb"
+      "sha256": "5950c519d64d7906f2f19b43f8adaafd99871a712123a28c9ec77069584dd459"
     },
     {
       "path": "tests/golden/source-formatting/list-comprehensions/skipped-effect.opaal",
@@ -10250,7 +10250,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "1970cebf1ce47870d051b8f7e6e78029f638d7165939f1c5d81817fce5766e01"
+      "sha256": "035843a07e31091bda1c635b374cfb862b3946ead906f586983ca8cbb98bc6a9"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",

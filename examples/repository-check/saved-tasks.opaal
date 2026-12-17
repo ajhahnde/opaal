@@ -1,9 +1,10 @@
-import './policy.opaal' as policy
-import std::data as data
-import std::io as io
-export { check_saved }
+import {
+    './policy.opaal',
+    std::data,
+    std::io,
+}
 
-action check_saved() -> Bool
+export action check_saved() -> Bool
 {
     effects {
         stdin.read(),

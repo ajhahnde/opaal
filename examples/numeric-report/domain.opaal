@@ -1,4 +1,5 @@
-import std::math as math
+import std::math
+
 def fail() -> Float
 {
     try {

@@ -1,13 +1,12 @@
 # Docker image checks
 
-The action sources use one outer body with a first static effects prologue and
-comma-separated requests. They require OPAAL 1.9.0 or later; when upgrading
-from detached effects blocks, migrate the source and regenerate and explicitly
-accept plans before executing it. Migrated projects require `>=1.9.0,<2.0.0`.
-
-These references require OPAAL 1.9.0 or later. Saved-input checks need no
+The example projects require OPAAL `>=1.13.0,<2.0.0`. Saved-input checks need no
 Docker executable, daemon, account configuration, or network connection.
 `policy.opaal` is the shared pure policy for saved and live data.
+
+`opaal project init` copies the templates embedded in the binary you run. To
+generate the templates from this checkout, build its CLI and put that binary
+first on `PATH` for the commands below.
 
 Create an explicit new offline project with the host-matched lock:
 
@@ -17,13 +16,12 @@ cd image-check
 opaal project doctor --project opaal.toml --task saved --environment offline --input expected_id=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --input expected_platform=linux/amd64 --input expected_revision=abc123 --format json
 ```
 
-The parent must exist and have no symlink components. Init embeds the maintained
-assets, creates directories mode0700 and files mode0600, and never overwrites or
+The parent must exist and have no symlink components. Init creates directories
+mode0700 and files mode0600, and never overwrites or
 merges an existing destination, including a dangling symlink. Failed setup leaves
 partial files for inspection; use a fresh destination for the next attempt.
 Creation is not crash-atomic. Native paths retain their bytes; filesystems that
-reject those bytes refuse setup. Generated controls require `>=1.9.0,<2.0.0`.
-Existing project copies keep their original version requirement.
+reject those bytes refuse setup.
 
 Doctor reads only explicit local controls, source, declared input files and
 locked executable identities. It never evaluates initializers, reads task stdin

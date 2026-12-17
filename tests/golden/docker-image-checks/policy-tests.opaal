@@ -1,8 +1,10 @@
-import std::data as data
-import std::docker as docker
-import std::record as record
-import std::string as string
-import './policy.opaal' as policy
+import {
+    std::data,
+    std::docker,
+    std::record,
+    std::string,
+    './policy.opaal',
+}
 export { test_* }
 
 def saved_image() -> Record
@@ -88,8 +90,9 @@ def test_invalid_decoder() -> Bool
 
 def test_unsupported_descriptor() -> Bool
 {
-    let descriptor = record::set(saved_image().Descriptor, "mediaType", "application/vnd.oci.image.index.v1+json")
-    let document = record::set(saved_image(), "Descriptor", descriptor)
+    let image = saved_image()
+    let descriptor = record::set(image.Descriptor, "mediaType", "application/vnd.oci.image.index.v1+json")
+    let document = record::set(image, "Descriptor", descriptor)
     try {
         let decoded = docker::decode_image(document)
     } catch error {
