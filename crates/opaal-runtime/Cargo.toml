@@ -17,7 +17,7 @@ opaal-syntax = { path = "../opaal-syntax" }
 # rather than into `serde_json::Value`, so object key order survives by
 # construction and the `preserve_order` feature — which would pull in
 # `indexmap`, `hashbrown`, and `equivalent` — is deliberately not enabled.
-serde = { version = "=1.0.229", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 semver = "=1.0.28"
 sha2 = "=0.11.3"
