@@ -70,7 +70,11 @@ qualify_installation() {
     PATH="$bin_directory:$PATH" replay "$evidence/installed"
     mkdir "$scratch/shadow"
     ln -s "$bin_directory/opaal-language-server" "$scratch/shadow/opaal-language-server"
-    if PATH="$scratch/shadow:$bin_directory:$PATH" replay "$scratch/shadow-replay" \
+    local shadow_output="$scratch/shadow-replay"
+    if [ "$manager" = dnf ]; then
+        shadow_output="$scratch/qualifier-home/shadow-replay"
+    fi
+    if PATH="$scratch/shadow:$bin_directory:$PATH" replay "$shadow_output" \
         > "$evidence/shadowed-path.log" 2>&1; then
         echo "package qualification accepted a shadowed server path" >&2
         return 1
@@ -239,6 +243,9 @@ stage_dnf() {
     mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
     spec="$topdir/SPECS/opaal.spec"
     cat > "$spec" <<EOF
+# Preserve the already-qualified release binaries byte for byte.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
 Name: opaal
 Version: $version
 Release: 1

@@ -90,7 +90,6 @@ def check_generated_project(project, reference, target):
 
 def check_source(source, target, output):
     require((platform.system(), platform.machine()) == HOSTS[target], "candidate target differs from native host")
-    require(os.geteuid() != 0, "package replay requires an unprivileged user")
     require(not output.resolve().is_relative_to(ROOT), "package replay must run outside the checkout")
     require(success(command(["git", "rev-parse", "HEAD"], ROOT, os.environ), "checkout identity")
             .decode().strip() == source, "expected source differs from checkout head")
@@ -127,6 +126,7 @@ def check_installed_program(path, packaged, manager):
 
 
 def qualify(args):
+    require(os.geteuid() != 0, "package replay requires an unprivileged user")
     source, target = args.expected_source, args.platform
     require(args.bin_directory.is_absolute(), "use an absolute manager bin directory")
     paths = [args.bin_directory / name for name in PROGRAMS]

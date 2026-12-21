@@ -3409,7 +3409,7 @@
     },
     {
       "path": "ci/qualify_installed_package.py",
-      "sha256": "f1375a2f39c8d87a7ace3cceb9161c6aa55550fc88ce67fcd321625a18dc8197",
+      "sha256": "efb9c5e23bdc78816703314b31909e82866124967811104a670afaff85a1aaf5",
       "source_markers": 12,
       "constructors_or_assertions": [
         "check_generated_project",
@@ -3693,7 +3693,7 @@
     },
     {
       "path": "ci/stage_candidate_package.sh",
-      "sha256": "386ab7ba55af90aef2bfd4ceb86f84b69d58c998b7e270716b607de5628fe895",
+      "sha256": "80956ec76bd6db99de68c49070e7a98cb94c6776a024371cfa6eb38538451489",
       "source_markers": 0,
       "constructors_or_assertions": [
         "install"
@@ -3926,13 +3926,14 @@
     },
     {
       "path": "ci/tests/test_installed_package.py",
-      "sha256": "7e323c3eef1923c353b5f9feeb3d87eff5126f8d76754f27c930a4291204bab4",
-      "source_markers": 5,
+      "sha256": "b88ae762b164b9335577d20b86b96d0215c4d7eda15f8993bed8c4c6ed2b2806",
+      "source_markers": 6,
       "constructors_or_assertions": [
         "query",
         "test_dnf_receipt_uses_rpm_version_and_path_ownership",
         "test_native_manager_requires_regular_file_at_owned_path",
-        "test_project_preservation_refuses_a_byte_identical_link"
+        "test_project_preservation_refuses_a_byte_identical_link",
+        "test_root_can_admit_archives_but_cannot_replay_package"
       ],
       "role": "source-infrastructure",
       "reason": "Checks the regular-file requirement for native executable and project paths.",

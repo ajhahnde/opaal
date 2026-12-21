@@ -6,10 +6,25 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ci.qualify_data_processing import QualificationError
-from ci.qualify_installed_package import check_installed_program, manager_inventory, project_hashes
+from ci.qualify_installed_package import check_installed_program, check_source, manager_inventory, project_hashes, qualify
+from ci.package_release import ROOT
 
 
 class InstalledPackageTests(unittest.TestCase):
+    def test_root_can_admit_archives_but_cannot_replay_package(self):
+        source = "candidate-source"
+        with patch("ci.qualify_installed_package.os.geteuid", return_value=0), \
+                patch("ci.qualify_installed_package.platform.system", return_value="Linux"), \
+                patch("ci.qualify_installed_package.platform.machine", return_value="x86_64"), \
+                patch("ci.qualify_installed_package.command", side_effect=[
+                    subprocess.CompletedProcess([], 0, stdout=source.encode(), stderr=b""),
+                    subprocess.CompletedProcess([], 0, stdout=b"", stderr=b""),
+                ]), patch("ci.qualify_installed_package.check_copies") as check_copies:
+            check_source(source, "linux-x86_64", Path("/tmp/evidence"))
+            check_copies.assert_called_once_with(ROOT)
+            with self.assertRaisesRegex(QualificationError, "requires an unprivileged user"):
+                qualify(None)
+
     def test_dnf_receipt_uses_rpm_version_and_path_ownership(self):
         version = b"opaal\t1.14.0-1.x86_64"
         outputs = iter([version, version, version])
