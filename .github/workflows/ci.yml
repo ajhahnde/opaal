@@ -649,7 +649,7 @@ jobs:
               fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c \
               /bin/bash -euc '
                 dnf install -y --setopt=install_weak_deps=False \
-                  createrepo_c git gnupg2 rpm-build rpm-sign shadow-utils util-linux
+                  createrepo_c git gnupg2 python3 rpm-build rpm-sign shadow-utils util-linux
                 git config --global --add safe.directory /workspace
                 bash ci/stage_candidate_package.sh dnf "$PLATFORM" \
                   /candidate-archives /dnf-output/installed-package

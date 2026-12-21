@@ -53,11 +53,11 @@ installed-package matrix cell has a five-minute timeout.
 On a disposable native host, with the candidate and saved fixture archives
 and their sidecars in the same directory, run the staging script as a regular
 user. On Ubuntu it needs Aptly, GnuPG and access to sudo. On macOS it uses the
-installed Homebrew. DNF qualification runs inside Fedora 45 with DNF, RPM build
-and signing tools, repository metadata tools, GnuPG and user-management tools;
-the staging script needs root in that disposable container to install and
-remove the RPM. CI pins the multi-platform Fedora image by digest. Keep the
-report directory outside the checkout.
+installed Homebrew. DNF qualification runs inside Fedora 45 with Python 3,
+DNF, RPM build and signing tools, repository metadata tools, GnuPG and
+user-management tools. The staging script needs root in that disposable
+container to install and remove the RPM. CI pins the multi-platform Fedora
+image by digest. Keep the report directory outside the checkout.
 
 ```sh
 bash ci/stage_candidate_package.sh apt linux-x86_64 /tmp/candidate-archives /tmp/package-replay

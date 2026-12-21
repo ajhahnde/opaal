@@ -114,7 +114,7 @@ publish = false
             "    run: bash ci/stage_candidate_package.sh\n"
             "fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c\n"
             "--platform \"$container_platform\"\n"
-            "createrepo_c git gnupg2 rpm-build rpm-sign\n"
+            "createrepo_c git gnupg2 python3 rpm-build rpm-sign\n"
             "test \"$(uname -m)\" = x86_64\n"
             "test \"$(uname -m)\" = aarch64\n"
             "linux/amd64\nlinux/arm64\n"
@@ -289,6 +289,18 @@ publish = false
         ))
         self.assertIn(
             "CI does not run native DNF qualification in its pinned Fedora environment",
+            checker.source_problems(self.root, run=self.runner),
+        )
+
+    def test_requires_python_in_fedora_dnf_staging_environment(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        original = path.read_text()
+        path.write_text(original.replace(
+            "createrepo_c git gnupg2 python3 rpm-build rpm-sign",
+            "createrepo_c git gnupg2 rpm-build rpm-sign",
+        ))
+        self.assertIn(
+            "CI Fedora DNF staging container does not install Python 3",
             checker.source_problems(self.root, run=self.runner),
         )
 
