@@ -3172,7 +3172,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "bdb63d8ae6976eb56d02d0e5a403a327fefcafa46aecd55df2c51e615e57eef4",
+      "sha256": "1bb95a2e27b79e6102011b24a2811647591cbb5ffcf3bbf10fee24a6261940e7",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3409,7 +3409,7 @@
     },
     {
       "path": "ci/qualify_installed_package.py",
-      "sha256": "a0bc08f1dbc43d47af0bc2723d9f4ecfa59d24d32ebdce15384d1d1660cc56da",
+      "sha256": "efb9c5e23bdc78816703314b31909e82866124967811104a670afaff85a1aaf5",
       "source_markers": 12,
       "constructors_or_assertions": [
         "check_generated_project",
@@ -3693,7 +3693,7 @@
     },
     {
       "path": "ci/stage_candidate_package.sh",
-      "sha256": "14ccfe41e4ebd30355107f6b7a56e3811d14262676b5188ec91785677847780c",
+      "sha256": "9bb4eb6d852de6c8d87aa594c34fd0407bfad01475e2cb265a935f5663225825",
       "source_markers": 0,
       "constructors_or_assertions": [
         "install"
@@ -3765,8 +3765,8 @@
     },
     {
       "path": "ci/tests/test_check_product.py",
-      "sha256": "9005d599ceddd46d0d9408da043b2d40b71e11323335149dbb77a7ec6f55ac68",
-      "source_markers": 28,
+      "sha256": "02a97203ed71ca74d217f3176a95ec14589e488dbeb399c3a98449aae7df0c21",
+      "source_markers": 31,
       "constructors_or_assertions": [
         "runner",
         "setUp",
@@ -3786,6 +3786,9 @@
         "test_requires_candidate_build_identity_qualification_and_retention",
         "test_requires_every_operational_core_qualification_file",
         "test_requires_installed_package_cells_and_gate",
+        "test_requires_native_dnf_cells_and_five_minute_timeout",
+        "test_requires_pinned_native_fedora_qualification",
+        "test_requires_python_in_fedora_dnf_staging_environment",
         "test_requires_release_archive_qualification_and_retention",
         "test_requires_workspace_tests_in_each_host_job",
         "write",
@@ -3923,11 +3926,14 @@
     },
     {
       "path": "ci/tests/test_installed_package.py",
-      "sha256": "33e0db86ffef8240f40684f316500014bd6f057f4cc514034697b18f31e599c1",
-      "source_markers": 3,
+      "sha256": "b88ae762b164b9335577d20b86b96d0215c4d7eda15f8993bed8c4c6ed2b2806",
+      "source_markers": 6,
       "constructors_or_assertions": [
+        "query",
+        "test_dnf_receipt_uses_rpm_version_and_path_ownership",
         "test_native_manager_requires_regular_file_at_owned_path",
-        "test_project_preservation_refuses_a_byte_identical_link"
+        "test_project_preservation_refuses_a_byte_identical_link",
+        "test_root_can_admit_archives_but_cannot_replay_package"
       ],
       "role": "source-infrastructure",
       "reason": "Checks the regular-file requirement for native executable and project paths.",

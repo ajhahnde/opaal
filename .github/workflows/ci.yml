@@ -593,12 +593,20 @@ jobs:
             platform: linux-arm64
             runner: ubuntu-24.04-arm
             artifact: data-processing-linux-arm64
+          - manager: dnf
+            platform: linux-x86_64
+            runner: ubuntu-24.04
+            artifact: data-processing-linux
+          - manager: dnf
+            platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            artifact: data-processing-linux-arm64
           - manager: brew
             platform: macos-arm64
             runner: macos-26
             artifact: data-processing-macos
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -619,16 +627,65 @@ jobs:
           MANAGER: ${{ matrix.manager }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          bash ci/stage_candidate_package.sh "$MANAGER" "$PLATFORM" \
-            "$RUNNER_TEMP/candidate-archives" "$RUNNER_TEMP/installed-package" \
-            2>&1 | tee "$RUNNER_TEMP/installed-package.log"
+          set -euo pipefail
+          if [ "$MANAGER" = dnf ]; then
+            mkdir -p "$RUNNER_TEMP/dnf-package"
+            case "$PLATFORM" in
+              linux-x86_64)
+                test "$(uname -m)" = x86_64
+                container_platform=linux/amd64
+                ;;
+              linux-arm64)
+                test "$(uname -m)" = aarch64
+                container_platform=linux/arm64
+                ;;
+              *) echo "unexpected DNF platform: $PLATFORM" >&2; exit 2 ;;
+            esac
+            docker run --rm --platform "$container_platform" \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/candidate-archives,dst=/candidate-archives,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/dnf-package,dst=/dnf-output" \
+              --workdir /workspace --env PLATFORM \
+              fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c \
+              /bin/bash -euc '
+                dnf install -y --setopt=install_weak_deps=False \
+                  createrepo_c git gnupg2 python3 rpm-build rpm-sign shadow-utils util-linux
+                git config --global --add safe.directory /workspace
+                bash ci/stage_candidate_package.sh dnf "$PLATFORM" \
+                  /candidate-archives /dnf-output/installed-package
+              ' 2>&1 | tee "$RUNNER_TEMP/installed-package.log"
+          else
+            bash ci/stage_candidate_package.sh "$MANAGER" "$PLATFORM" \
+              "$RUNNER_TEMP/candidate-archives" "$RUNNER_TEMP/installed-package" \
+              2>&1 | tee "$RUNNER_TEMP/installed-package.log"
+          fi
       - name: Retain native package receipts
-        if: always()
+        if: always() && matrix.manager != 'dnf'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-package-${{ matrix.manager }}-${{ matrix.platform }}
           path: |
             ${{ runner.temp }}/installed-package/
+            ${{ runner.temp }}/installed-package.log
+          if-no-files-found: error
+      - name: Prepare Fedora DNF package receipts for upload
+        if: always() && matrix.manager == 'dnf'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/dnf-package" ]; then
+            # Generated projects have private modes and belong to the container user.
+            sudo chown -hR -- "$(id -u):$(id -g)" "$RUNNER_TEMP/dnf-package"
+            # Verify the host runner can traverse and read every receipt before upload.
+            tar -cf - -C "$RUNNER_TEMP/dnf-package" . | sha256sum > /dev/null
+          fi
+      - name: Retain Fedora DNF package receipts
+        if: always() && matrix.manager == 'dnf'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-package-${{ matrix.manager }}-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/dnf-package/installed-package/
             ${{ runner.temp }}/installed-package.log
           if-no-files-found: error
 

@@ -89,11 +89,20 @@ publish = false
             "    name: required\n"
             "    needs: [foundation, policy, fuzz, operational-core-linux, operational-core-macos, operational-core-linux-arm64, data-processing-linux, data-processing-macos, data-processing-linux-arm64, installed-packages]\n"
             "  installed-packages:\n"
+            "    timeout-minutes: 5\n"
             "          - manager: apt\n"
             "            platform: linux-x86_64\n"
             "            runner: ubuntu-24.04\n"
             "            artifact: data-processing-linux\n"
             "          - manager: apt\n"
+            "            platform: linux-arm64\n"
+            "            runner: ubuntu-24.04-arm\n"
+            "            artifact: data-processing-linux-arm64\n"
+            "          - manager: dnf\n"
+            "            platform: linux-x86_64\n"
+            "            runner: ubuntu-24.04\n"
+            "            artifact: data-processing-linux\n"
+            "          - manager: dnf\n"
             "            platform: linux-arm64\n"
             "            runner: ubuntu-24.04-arm\n"
             "            artifact: data-processing-linux-arm64\n"
@@ -103,6 +112,15 @@ publish = false
             "            artifact: data-processing-macos\n"
             "    ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"
             "    run: bash ci/stage_candidate_package.sh\n"
+            "fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c\n"
+            "--platform \"$container_platform\"\n"
+            "createrepo_c git gnupg2 python3 rpm-build rpm-sign\n"
+            "test \"$(uname -m)\" = x86_64\n"
+            "test \"$(uname -m)\" = aarch64\n"
+            "linux/amd64\nlinux/arm64\n"
+            "bash ci/stage_candidate_package.sh dnf\n"
+            "matrix.manager == 'dnf'\n"
+            "${{ runner.temp }}/dnf-package/installed-package/\n"
             "    uses: actions/download-artifact@\n"
             "    uses: actions/upload-artifact@\n"
             "  data-processing-linux:\n"
@@ -249,6 +267,42 @@ publish = false
         self.assertIn("CI required aggregate is missing source, archive or installed-package jobs", findings)
         self.assertIn("CI does not stage and retain exact installed-package candidates", findings)
         self.assertIn("CI is missing the installed-package cell for brew on macos-arm64", findings)
+
+    def test_requires_native_dnf_cells_and_five_minute_timeout(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        original = path.read_text()
+        path.write_text(original.replace(
+            "          - manager: dnf\n            platform: linux-arm64\n"
+            "            runner: ubuntu-24.04-arm\n            artifact: data-processing-linux-arm64\n",
+            "",
+        ).replace("    timeout-minutes: 5\n", "    timeout-minutes: 20\n"))
+        findings = checker.source_problems(self.root, run=self.runner)
+        self.assertIn("CI is missing the installed-package cell for dnf on linux-arm64", findings)
+        self.assertIn("CI installed-package matrix cells do not have a five-minute timeout", findings)
+
+    def test_requires_pinned_native_fedora_qualification(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        original = path.read_text()
+        path.write_text(original.replace(
+            "fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c",
+            "fedora:latest",
+        ))
+        self.assertIn(
+            "CI does not run native DNF qualification in its pinned Fedora environment",
+            checker.source_problems(self.root, run=self.runner),
+        )
+
+    def test_requires_python_in_fedora_dnf_staging_environment(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        original = path.read_text()
+        path.write_text(original.replace(
+            "createrepo_c git gnupg2 python3 rpm-build rpm-sign",
+            "createrepo_c git gnupg2 rpm-build rpm-sign",
+        ))
+        self.assertIn(
+            "CI Fedora DNF staging container does not install Python 3",
+            checker.source_problems(self.root, run=self.runner),
+        )
 
     def test_requires_release_archive_qualification_and_retention(self) -> None:
         path = self.root / ".github/workflows/release.yml"

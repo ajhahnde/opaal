@@ -44,15 +44,11 @@ def manager_inventory(manager, package, paths, cwd):
         require(inventory.endswith("\tinstall ok installed"), "package is not installed")
         owners = query("dpkg-query", "-S", *paths).splitlines()
         require(set(owners) == {f"{package}: {path}" for path in paths}, "dpkg ownership differs")
-    elif manager == "rpm":
+    elif manager in {"dnf", "rpm"}:
         identity = "%{NAME}\t%{VERSION}-%{RELEASE}.%{ARCH}"
         inventory = query("rpm", "-q", "--queryformat", identity, package)
         owners = [query("rpm", "-qf", "--queryformat", identity, path) for path in paths]
         require(all(owner == inventory for owner in owners), "RPM ownership differs")
-    elif manager == "pacman":
-        inventory = query("pacman", "-Q", package)
-        owners = [query("pacman", "-Qqo", path) for path in paths]
-        require(owners == [package] * len(paths), "pacman ownership differs")
     elif manager == "brew":
         inventory = query("brew", "list", "--versions", package)
         require(bool(inventory), "Homebrew found no installed formula version")
@@ -60,14 +56,7 @@ def manager_inventory(manager, package, paths, cwd):
         owners = [str(path.resolve(strict=True)) for path in paths]
         require(all(Path(owner) in owned for owner in owners), "Homebrew Cellar ownership differs")
     else:
-        profile = paths[0].parent.parent
-        inventory = json.loads(query("nix", "profile", "list", "--json", "--profile", profile))
-        element = inventory["elements"][package]
-        require(element["active"], "Nix profile entry is inactive")
-        owners = [str(path.resolve(strict=True)) for path in paths]
-        require(any(all(Path(owner) == Path(store) / "bin" / path.name
-                        for path, owner in zip(paths, owners))
-                    for store in element["storePaths"]), "Nix profile ownership differs")
+        raise ValueError(f"unsupported package manager: {manager}")
     return {"manager": manager, "package": package, "query": inventory, "ownership": owners}
 
 
@@ -101,7 +90,6 @@ def check_generated_project(project, reference, target):
 
 def check_source(source, target, output):
     require((platform.system(), platform.machine()) == HOSTS[target], "candidate target differs from native host")
-    require(os.geteuid() != 0, "package replay requires an unprivileged user")
     require(not output.resolve().is_relative_to(ROOT), "package replay must run outside the checkout")
     require(success(command(["git", "rev-parse", "HEAD"], ROOT, os.environ), "checkout identity")
             .decode().strip() == source, "expected source differs from checkout head")
@@ -126,7 +114,7 @@ def check_installed_program(path, packaged, manager):
             f"PATH selects {selected!r} instead of the manager's {path}")
     real = path.resolve(strict=True)
     require(real.is_file() and not real.is_relative_to(ROOT), f"not an installed executable: {real}")
-    linked_manager = manager in {"brew", "nix"}
+    linked_manager = manager == "brew"
     require(linked_manager or not path.is_symlink(), f"expected a manager-owned regular file at {path}")
     mode = stat.S_IMODE(real.stat().st_mode)
     expected_mode = 0o555 if linked_manager else 0o755
@@ -138,6 +126,7 @@ def check_installed_program(path, packaged, manager):
 
 
 def qualify(args):
+    require(os.geteuid() != 0, "package replay requires an unprivileged user")
     source, target = args.expected_source, args.platform
     require(args.bin_directory.is_absolute(), "use an absolute manager bin directory")
     paths = [args.bin_directory / name for name in PROGRAMS]
@@ -209,7 +198,7 @@ def main():
     parser.add_argument("--fixtures", required=True, type=Path)
     parser.add_argument("--expected-source", required=True)
     parser.add_argument("--platform", required=True, choices=PLATFORMS)
-    parser.add_argument("--manager", required=True, choices=("apt", "brew", "rpm", "pacman", "nix"))
+    parser.add_argument("--manager", required=True, choices=("apt", "brew", "dnf", "rpm"))
     parser.add_argument("--package", required=True, help="installed package, formula or profile entry name")
     parser.add_argument("--bin-directory", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help="absent directory outside the checkout")

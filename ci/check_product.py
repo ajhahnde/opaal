@@ -434,15 +434,31 @@ def source_problems(root: Path, *, run: Run = run_command) -> list[str]:
             )
         ):
             problems.append("CI does not stage and retain exact installed-package candidates")
+        if installed is None or not re.search(r"(?m)^    timeout-minutes: 5$", installed.group(1)):
+            problems.append("CI installed-package matrix cells do not have a five-minute timeout")
         for manager, target, runner, artifact in (
             ("apt", "linux-x86_64", "ubuntu-24.04", "data-processing-linux"),
             ("apt", "linux-arm64", "ubuntu-24.04-arm", "data-processing-linux-arm64"),
+            ("dnf", "linux-x86_64", "ubuntu-24.04", "data-processing-linux"),
+            ("dnf", "linux-arm64", "ubuntu-24.04-arm", "data-processing-linux-arm64"),
             ("brew", "macos-arm64", "macos-26", "data-processing-macos"),
         ):
             cell = (f"- manager: {manager}\n            platform: {target}\n"
                     f"            runner: {runner}\n            artifact: {artifact}\n")
             if installed is None or cell not in installed.group(1):
                 problems.append(f"CI is missing the installed-package cell for {manager} on {target}")
+        if installed is None or not all(token in installed.group(1) for token in (
+            "fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c",
+            "--platform \"$container_platform\"", "createrepo_c git gnupg2",
+            "test \"$(uname -m)\" = x86_64", "test \"$(uname -m)\" = aarch64",
+            "linux/amd64", "linux/arm64", "stage_candidate_package.sh dnf",
+            "matrix.manager == 'dnf'", "${{ runner.temp }}/dnf-package/installed-package/",
+        )):
+            problems.append("CI does not run native DNF qualification in its pinned Fedora environment")
+        if installed is None or (
+            "createrepo_c git gnupg2 python3 rpm-build rpm-sign" not in installed.group(1)
+        ):
+            problems.append("CI Fedora DNF staging container does not install Python 3")
         for candidate_host, runner, archive_arguments in (
             ("linux", "ubuntu-24.04", "linux-x86_64 dist"),
             ("macos", "macos-26", "macos-arm64 dist"),
