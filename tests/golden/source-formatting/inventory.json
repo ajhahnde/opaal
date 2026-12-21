@@ -3172,7 +3172,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "98a0452a54534a3f5cace9330ff57ca01a1e4972b74526aa96bae41a9d0d1b45",
+      "sha256": "1bb95a2e27b79e6102011b24a2811647591cbb5ffcf3bbf10fee24a6261940e7",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3765,8 +3765,8 @@
     },
     {
       "path": "ci/tests/test_check_product.py",
-      "sha256": "ab2941995cbc9f45b9d53741e2ea5b4b2ce2d8b3f13f18f40086f7ee34febb24",
-      "source_markers": 30,
+      "sha256": "02a97203ed71ca74d217f3176a95ec14589e488dbeb399c3a98449aae7df0c21",
+      "source_markers": 31,
       "constructors_or_assertions": [
         "runner",
         "setUp",
@@ -3788,6 +3788,7 @@
         "test_requires_installed_package_cells_and_gate",
         "test_requires_native_dnf_cells_and_five_minute_timeout",
         "test_requires_pinned_native_fedora_qualification",
+        "test_requires_python_in_fedora_dnf_staging_environment",
         "test_requires_release_archive_qualification_and_retention",
         "test_requires_workspace_tests_in_each_host_job",
         "write",
