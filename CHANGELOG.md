@@ -4,6 +4,8 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+## [1.14.0]
+
 ### Added
 
 - Use decimal Number as the default numeric type, with exact input, 34 significant

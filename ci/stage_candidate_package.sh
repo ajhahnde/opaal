@@ -51,9 +51,19 @@ check_absent() {
 }
 
 replay() {
-    python3 ci/qualify_installed_package.py \
-        --archive "$archive" --fixtures "$fixtures" --expected-source "$source" --platform "$platform" \
+    local args=(
+        python3 ci/qualify_installed_package.py
+        --archive "$archive" --fixtures "$fixtures" --expected-source "$source" --platform "$platform"
         --manager "$manager" --package "$package" --bin-directory "$bin_directory" --output "$1"
+    )
+    if [ "$manager" = dnf ]; then
+        runuser -u "$qualifier_user" -- env \
+            "HOME=$scratch/qualifier-home" "PATH=$PATH" \
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=$(pwd -P)" \
+            "${args[@]}"
+    else
+        "${args[@]}"
+    fi
 }
 
 qualify_installation() {
@@ -197,8 +207,133 @@ EOF
     test ! -e "$tap_path"
 }
 
+stage_dnf() {
+    bin_directory=/usr/bin
+    package=opaal
+    revision="$version-1"
+    case "$platform:$(uname -m)" in
+        linux-x86_64:x86_64) rpm_arch=x86_64 ;;
+        linux-arm64:aarch64) rpm_arch=aarch64 ;;
+        *) echo "unexpected DNF architecture" >&2; exit 2 ;;
+    esac
+    check_absent
+    if rpm -q "$package" >/dev/null 2>&1; then
+        echo "candidate RPM was already installed" >&2
+        return 1
+    fi
+    test "$(rpm --eval '%{_arch}')" = "$rpm_arch"
+    export LC_ALL=C.UTF-8
+    cat /etc/os-release
+    dnf --version
+    rpm --version
+    rpmbuild --version
+    createrepo_c --version
+
+    qualifier_user=opaal-qualifier
+    useradd --system --create-home --home-dir "$scratch/qualifier-home" \
+        --shell /sbin/nologin "$qualifier_user"
+    chmod 0755 "$scratch"
+    chown "$qualifier_user" "$evidence"
+
+    topdir="$scratch/rpmbuild"
+    mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+    spec="$topdir/SPECS/opaal.spec"
+    cat > "$spec" <<EOF
+Name: opaal
+Version: $version
+Release: 1
+Summary: OPAAL command-line client and language server
+License: MPL-2.0
+BuildArch: $rpm_arch
+Requires: glibc >= 2.35
+Requires: libgcc
+
+%description
+The OPAAL command-line client and language server.
+
+%install
+install -D -m 0755 "$payload/opaal" "%{buildroot}/usr/bin/opaal"
+install -D -m 0755 "$payload/opaal-language-server" "%{buildroot}/usr/bin/opaal-language-server"
+install -D -m 0644 "$payload/LICENSE" "%{buildroot}/usr/share/licenses/opaal/LICENSE"
+
+%files
+%license /usr/share/licenses/opaal/LICENSE
+/usr/bin/opaal
+/usr/bin/opaal-language-server
+EOF
+    rpmbuild --define "_topdir $topdir" -bb "$spec" 2>&1 | tee "$evidence/rpmbuild.log"
+    rpm_file="$topdir/RPMS/$rpm_arch/opaal-$version-1.$rpm_arch.rpm"
+    test -f "$rpm_file"
+
+    export GNUPGHOME="$scratch/gnupg"
+    mkdir -m 0700 "$GNUPGHOME"
+    gpg --batch --pinentry-mode loopback --passphrase '' \
+        --quick-generate-key 'OPAAL DNF Staging <staging@example.invalid>' rsa2048 sign 1d
+    fingerprint=$(gpg --batch --with-colons --list-keys |
+        awk -F: '$1 == "fpr" { print $10; exit }')
+    test -n "$fingerprint"
+    gpg --batch --export "$fingerprint" > "$scratch/dnf-stage.gpg"
+    rpmsign --define "_gpg_name $fingerprint" --define "_gpg_path $GNUPGHOME" --addsign "$rpm_file"
+    if rpm --checksig --verbose "$rpm_file" > "$evidence/dnf-rpm-before-key.txt" 2>&1; then
+        echo "RPM signature was accepted before importing the staging key" >&2
+        return 1
+    fi
+    grep -Fq NOKEY "$evidence/dnf-rpm-before-key.txt"
+    rpm --import "$scratch/dnf-stage.gpg"
+    rpm --checksig --verbose "$rpm_file" | tee "$evidence/dnf-rpm-signature.txt"
+
+    repository="$scratch/repository"
+    mkdir "$repository"
+    install -m 0644 "$rpm_file" "$repository/"
+    createrepo_c --database "$repository"
+    gpg --batch --armor --detach-sign --local-user "$fingerprint" \
+        --output "$repository/repodata/repomd.xml.asc" "$repository/repodata/repomd.xml"
+    gpg --batch --verify "$repository/repodata/repomd.xml.asc" "$repository/repodata/repomd.xml"
+    mkdir "$scratch/repos.d"
+    cat > "$scratch/repos.d/opaal-stage.repo" <<EOF
+[opaal-stage]
+name=OPAAL candidate staging
+baseurl=file://$repository
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file://$scratch/dnf-stage.gpg
+EOF
+    cp "$scratch/repos.d/opaal-stage.repo" "$evidence/dnf-repository.repo"
+    cp "$scratch/dnf-stage.gpg" "$evidence/dnf-public-key.gpg"
+    cp "$repository/repodata/repomd.xml" "$evidence/dnf-repomd.xml"
+    cp "$repository/repodata/repomd.xml.asc" "$evidence/dnf-repomd.xml.asc"
+    sha256sum "$rpm_file" "$repository/repodata/repomd.xml" \
+        "$repository/repodata/repomd.xml.asc" > "$evidence/dnf-sha256.txt"
+    {
+        cat /etc/os-release
+        dnf --version
+        rpm --version
+        rpmbuild --version
+        createrepo_c --version
+        gpg --version | head -n 1
+    } > "$evidence/dnf-environment.txt"
+
+    dnf_options=(--setopt="reposdir=$scratch/repos.d" --disablerepo='*' --enablerepo=opaal-stage)
+    dnf "${dnf_options[@]}" --refresh install -y --setopt=install_weak_deps=False \
+        "$package-$version-1.$rpm_arch" 2>&1 | tee "$evidence/dnf-install.log"
+    test "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$package")" = \
+        "$package-$revision.$rpm_arch"
+    rpm -V "$package" > "$evidence/dnf-rpm-verify.txt"
+    test ! -s "$evidence/dnf-rpm-verify.txt"
+    cmp "$payload/LICENSE" /usr/share/licenses/opaal/LICENSE
+    qualify_installation
+    dnf "${dnf_options[@]}" remove -y "$package" 2>&1 | tee "$evidence/dnf-remove.log"
+    check_absent
+    if rpm -q "$package" >/dev/null 2>&1; then
+        echo "DNF removal left the candidate RPM installed" >&2
+        return 1
+    fi
+}
+
 case "$manager" in
     apt) stage_apt ;;
+    dnf) stage_dnf ;;
     brew) stage_brew ;;
     *) echo "unsupported staging manager: $manager" >&2; exit 2 ;;
 esac

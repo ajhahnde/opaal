@@ -42,16 +42,22 @@ step from the workflow before packaging on macOS.
 ## Replaying an installed package
 
 The required CI check stages the candidate archives in a signed local APT
-repository on Ubuntu 24.04 x86_64 and ARM64, and in a local Homebrew tap on
-macOS ARM64. Each job installs the pair, runs the saved repository checks
-through the manager's executable paths, removes the package, and verifies that
-the generated project survived. The staging package revision is separate from
-the version returned by the CLI and language server.
+repository on Ubuntu 24.04 x86_64 and ARM64, a signed local RPM repository
+installed through DNF in Fedora 45 on native Linux x86_64 and ARM64, and a
+local Homebrew tap on macOS ARM64. Each cell installs the pair, runs the saved
+repository checks through the manager's executable paths, removes the package,
+and verifies that the generated project survived. The staging package revision
+is separate from the version returned by the CLI and language server. Every
+installed-package matrix cell has a five-minute timeout.
 
 On a disposable native host, with the candidate and saved fixture archives
 and their sidecars in the same directory, run the staging script as a regular
 user. On Ubuntu it needs Aptly, GnuPG and access to sudo. On macOS it uses the
-installed Homebrew. Keep the report directory outside the checkout.
+installed Homebrew. DNF qualification runs inside Fedora 45 with DNF, RPM build
+and signing tools, repository metadata tools, GnuPG and user-management tools;
+the staging script needs root in that disposable container to install and
+remove the RPM. CI pins the multi-platform Fedora image by digest. Keep the
+report directory outside the checkout.
 
 ```sh
 bash ci/stage_candidate_package.sh apt linux-x86_64 /tmp/candidate-archives /tmp/package-replay
@@ -59,13 +65,12 @@ bash ci/stage_candidate_package.sh apt linux-x86_64 /tmp/candidate-archives /tmp
 
 For a package already installed by its manager, run the same replay directly.
 Set `--bin-directory` to the manager's bin directory and place it first on
-`PATH`. Use `--manager apt`, `brew`, `rpm`, `pacman` or `nix` with the installed
-package name, qualified formula name, or Nix profile entry. With Nix point the
-bin directory at the profile's link.
+`PATH`. Use `--manager apt`, `dnf`, `rpm` or `brew` with the installed package
+name or qualified formula name.
 
 ```sh
 python3 ci/qualify_installed_package.py \
-  --manager pacman --package opaal-bin --bin-directory /usr/bin \
+  --manager dnf --package opaal --bin-directory /usr/bin \
   --platform linux-x86_64 --expected-source "$(git rev-parse HEAD)" \
   --archive "$candidate_archive" --fixtures "$saved_fixture_archive" \
   --output /tmp/installed-package-replay
