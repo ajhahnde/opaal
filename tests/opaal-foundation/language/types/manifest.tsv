@@ -43,5 +43,5 @@ runtime-invalid	invalid/destructured-homogeneous-rest-assignment.opaal	binding e
 runtime-invalid	invalid/generic-result-boundary.opaal	function result expects Int, found string
 runtime-invalid	invalid/cross-module-pattern-identity.opaal	value does not match the pattern
 runtime-invalid	invalid/dynamic-record-constraint.opaal	does not satisfy `Equal`
-runtime-invalid	invalid/dynamic-record-field.opaal	nominal record field `right` expects `String`, found int
+runtime-invalid	invalid/dynamic-record-field.opaal	nominal record field `right` expects `String`, found number
 runtime-invalid	invalid/dynamic-variant-constraint.opaal	does not satisfy `Equal`

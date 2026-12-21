@@ -1,6 +1,6 @@
 # OPAAL source examples
 
-Run the commands below from the repository root with OPAAL 1.13.0.
+Run the commands below from the repository root with OPAAL 1.14.0.
 The [development guide](../DEVELOPMENT.md) covers the build and first run.
 See the [language documentation](https://opaal-lang.org/docs/) for a full
 reference.
@@ -17,33 +17,57 @@ tuple arities. Each entry into an indexed or tuple-binding loop consumes an
 evaluation step, even when its body is empty. Index and item bindings are
 immutable and scoped to that iteration.
 
-## Mixed numeric results
+## Decimal numbers
 
-Use `Number` to accept either `Int` or `Float` in a result, parameter,
-binding, or collection slot. A `List[Number]` can carry both kinds at once.
-The [mixed numeric results example](../tests/golden/source-formatting/number-annotations/after.opaal)
-runs with OPAAL 1.13.0.
+Ordinary numeric literals construct independent decimal `Number` values. For
+example, `0.1 + 0.2` evaluates to `0.3` and `5 / 2` evaluates to `2.5`. Number
+supports 34 significant decimal digits and adjusted exponents from −6143
+through 6144. Input must be exactly representable and numeric tokens are
+limited to 4096 bytes. Arithmetic rounds to nearest with ties to even and
+raises an error on overflow or underflow.
 
-Arithmetic uses the concrete operands. Integer division floors its result.
-For `+`, `-`, `*`, `/`, and `%`, the checker derives these result types
-from the operand types.
+An explicit `Int` or `Float` destination selects compatible literal spellings
+and preserves that family. An arithmetic expression with a statically known
+numeric operand can also supply literal context. Stored values keep their
+families. For `+`, `-`, `*`, `/`, and `%`, the result follows these rules.
 
 | Operands in either order | Result type |
 | --- | --- |
 | `Int` and `Int` | `Int` |
-| `Float` and any numeric type | `Float` |
-| `Number` and `Int` or `Number` | `Number` |
+| `Float` and `Float` or `Int` | `Float` |
+| `Number` and `Number` or `Int` | `Number` |
+| `Number` and `Float` | Requires an explicit conversion |
 
-Use `@int(value)` for a list index or range endpoint, and `@float(value)`
-for a Float-only operation. `std::math::abs` accepts a Number and preserves
-its concrete type. Interpolation and command argument spread render each
-numeric value with its usual word encoding.
+Int division floors its result. Decimal remainder uses the exact floored
+quotient and rounds the remainder once. At extreme precision boundaries, the
+rounded remainder can equal the divisor's magnitude. Use `@number(value)`, `@int(value)`, and
+`@float(value)` to convert between numeric families. Converting Float to Number
+rounds its binary value to 34 decimal digits. Converting Number to Int truncates
+toward zero, and conversion to Float rounds to finite binary64, refusing overflow
+and nonzero values that would round to zero. Equality and ordering
+compare mathematical values exactly, including across families. List indices,
+slice endpoints, range endpoints, and take/drop counts accept Int and exactly
+integral Number values within the Int range. The eight functions in `std::math`
+accept Number and return Number. Their existing concrete overloads remain
+available.
 
-Existing type parameters and nominal declarations named `Number` keep
-their meaning. Mixed result branches use the numeric type when their
-destination establishes `Number`. A project task can return `Number`.
-Task inputs use types with exact binding forms, such as the Bool input in
-the [offline example](../tests/golden/source-formatting/number-annotations/project-tasks.opaal).
+JSON decodes every numeric token as an exact Number and encodes it in canonical
+decimal notation. For example, `9007199254740993.0` is exactly
+`9007199254740993`. Inputs with more than 34 significant digits after
+normalization or adjusted exponents outside the supported range fail.
+Typed TOML integers and floats retain their declared families.
+Interpolation, command argument spread, and display use canonical Number text.
+It uses ordinary notation for adjusted exponents −6 through 33, and scientific
+notation with lowercase `e` elsewhere. Zero is rendered as `0`.
+
+The [decimal arithmetic example](../tests/golden/source-formatting/number-annotations/arithmetic.opaal)
+uses decimal results in functions, collections, and arithmetic. A project task
+can accept and return Number using an exact text input such as `--input amount=0.1`.
+The [decimal task example](../tests/golden/source-formatting/number-annotations/decimal-task.opaal)
+returns three times the supplied amount. Projects using decimal semantics require
+OPAAL 1.14.0 or later within the supported major version.
+The [offline example](../tests/golden/source-formatting/number-annotations/project-tasks.opaal)
+selects a Number result from a Bool input.
 From the repository root on Linux x86_64, check both inputs with the supplied
 manifest and tool lock.
 
@@ -73,7 +97,7 @@ let counts: List[Int] = []
 let empty_marks = list::map(counts, {|x| x + 1})
 ```
 
-Both bindings have type `List[Int]`. At the prompt, enter the import and
+The bindings have type `List[Number]` and `List[Int]`, respectively. At the prompt, enter the import and
 bindings in separate submissions and reuse `empty_marks` in a later map.
 An empty input invokes the closure zero times.
 

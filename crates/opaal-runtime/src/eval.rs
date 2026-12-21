@@ -456,6 +456,8 @@ pub enum RuntimeErrorKind {
     IntegerLiteralOverflow,
     /// A float literal that is not a finite binary64 value.
     FloatLiteralOverflow,
+    /// A Number source literal outside the exact decimal input domain.
+    NumberLiteral { reason: crate::DecimalNumberError },
     /// A record literal repeating a key.
     DuplicateRecordKey { key: String },
     /// A double-quoted value interpolation produced native units that cannot
@@ -696,6 +698,7 @@ impl RuntimeErrorKind {
             | Self::FunctionResultTypeMismatch { .. }
             | Self::IntegerLiteralOverflow
             | Self::FloatLiteralOverflow
+            | Self::NumberLiteral { .. }
             | Self::DuplicateRecordKey { .. }
             | Self::StringInterpolationNotUtf8
             | Self::EnvironmentValueNotUtf8 { .. }
@@ -884,6 +887,7 @@ impl fmt::Display for RuntimeErrorKind {
             }
             Self::IntegerLiteralOverflow => formatter.write_str("integer literal is out of range"),
             Self::FloatLiteralOverflow => formatter.write_str("float literal is not finite"),
+            Self::NumberLiteral { reason } => write!(formatter, "invalid Number literal: {reason}"),
             Self::DuplicateRecordKey { key } => {
                 write!(formatter, "duplicate record key {key:?}")
             }
@@ -2127,14 +2131,110 @@ pub(crate) fn evaluate_in_environment_owned(
     env: &mut Environment,
     limits: &EvalLimits,
 ) -> Result<Completion, RuntimeError> {
+    if !crate::module::raw_script_requires_type_analysis(script) {
+        return evaluate_in_environment_owned_with_binding_types(
+            script,
+            source,
+            scope,
+            env,
+            limits,
+            Arc::new(RuntimeBindingTypes::default()),
+        );
+    }
+    let cancel = limits.cancel.clone();
+    let control = crate::module::AnalysisControl::cooperative(move || cancel.is_cancelled())
+        .for_run(crate::module::AnalysisLimits::OPAAL);
+    let binding_types = RuntimeBindingTypes::analyze_interactive_with_control(
+        &source,
+        script,
+        &crate::module::ModuleAliasRegistry::default(),
+        &[],
+        &BTreeMap::new(),
+        (None, Some(crate::module::InteractiveScope::Runtime(scope))),
+        &control,
+    );
+    if limits.cancel.is_cancelled() {
+        return Ok(Completion::Cancelled(Cancellation::new(
+            limits.cancel.reason(),
+            script.span(),
+        )));
+    }
+    let binding_types = binding_types
+        .map_err(|diagnostic| raw_analysis_error(diagnostic, &source, script.span()))?;
     evaluate_in_environment_owned_with_binding_types(
         script,
         source,
         scope,
         env,
         limits,
-        Arc::new(RuntimeBindingTypes::default()),
+        Arc::new(binding_types),
     )
+}
+
+fn raw_analysis_error(
+    diagnostic: opaal_syntax::Diagnostic,
+    source: &SourceFile,
+    fallback: Span,
+) -> RuntimeError {
+    let span = diagnostic
+        .labels()
+        .iter()
+        .find(|label| label.style() == opaal_syntax::LabelStyle::Primary)
+        .map_or(fallback, |label| label.span());
+    let kind = if diagnostic.code() == "RUN001" {
+        RuntimeErrorKind::ResourceBudgetExceeded
+    } else {
+        RuntimeErrorKind::NominalConstruction {
+            message: diagnostic.message().to_owned(),
+        }
+    };
+    RuntimeError::new(kind, span).with_source(Arc::new(source.clone()))
+}
+
+/// Analyze a standalone pipeline with its existing syntax and source spans.
+/// The public planner and expansion APIs have no enclosing checked module.
+pub(crate) fn analyze_raw_pipeline(
+    pipeline: &Pipeline,
+    source: &SourceFile,
+    scope: &ScopeStack,
+) -> Result<Arc<RuntimeBindingTypes>, RuntimeError> {
+    let span = pipeline.span();
+    let script = Script::new(
+        vec![Statement::new(
+            StatementKind::Job(opaal_syntax::JobStatement {
+                chain: ConditionalChain::from_pipeline(pipeline.clone()),
+                background_span: None,
+            }),
+            span,
+        )],
+        span,
+    );
+    let control =
+        crate::module::AnalysisControl::never().for_run(crate::module::AnalysisLimits::OPAAL);
+    RuntimeBindingTypes::analyze_interactive_with_control(
+        source,
+        &script,
+        &crate::module::ModuleAliasRegistry::default(),
+        &[],
+        &BTreeMap::new(),
+        (None, Some(crate::module::InteractiveScope::Runtime(scope))),
+        &control,
+    )
+    .map(Arc::new)
+    .map_err(|diagnostic| raw_analysis_error(diagnostic, source, span))
+}
+
+fn analyze_raw_expression(
+    expression: Expression,
+    source: &SourceFile,
+    scope: &ScopeStack,
+) -> Result<Arc<RuntimeBindingTypes>, RuntimeError> {
+    let span = expression.span();
+    let pipeline = Pipeline::from_stage(opaal_syntax::Stage::new(
+        StageKind::Expression(expression),
+        span,
+    ));
+    analyze_raw_pipeline(&pipeline, source, scope)
 }
 
 pub(crate) fn evaluate_in_environment_owned_with_binding_types(
@@ -2312,12 +2412,12 @@ pub fn evaluate_closure_argument(
     source: &SourceFile,
     scope: &ScopeStack,
 ) -> Result<Value, RuntimeError> {
-    evaluate_closure_argument_with_binding_types(
-        closure,
+    let binding_types = analyze_raw_expression(
+        Expression::new(ExpressionKind::Closure(closure.clone()), closure.span),
         source,
         scope,
-        Arc::new(RuntimeBindingTypes::default()),
-    )
+    )?;
+    evaluate_closure_argument_with_binding_types(closure, source, scope, binding_types)
 }
 
 pub(crate) fn evaluate_closure_argument_with_binding_types(
@@ -2651,13 +2751,34 @@ pub(crate) fn expand_word_with_environment(
     scope: &mut ScopeStack,
     environment: &Environment,
 ) -> Result<ExpandedWord, RuntimeError> {
-    expand_word_with_context(
-        word,
+    fn interpolates(parts: &[WordPart]) -> bool {
+        parts.iter().any(|part| match part.kind() {
+            WordPartKind::Interpolation(_) => true,
+            WordPartKind::DoubleQuoted(parts) => interpolates(parts),
+            _ => false,
+        })
+    }
+    if !interpolates(word.parts()) {
+        return expand_word_with_context(
+            word,
+            source,
+            scope,
+            environment,
+            Arc::new(RuntimeBindingTypes::default()),
+        );
+    }
+    let binding_types = analyze_raw_expression(
+        Expression::new(
+            ExpressionKind::Literal(Literal::new(
+                LiteralKind::DoubleQuoted(word.parts().to_vec()),
+                word.span(),
+            )),
+            word.span(),
+        ),
         source,
         scope,
-        environment,
-        Arc::new(RuntimeBindingTypes::default()),
-    )
+    )?;
+    expand_word_with_context(word, source, scope, environment, binding_types)
 }
 
 pub(crate) fn expand_word_with_context(
@@ -2734,13 +2855,14 @@ pub fn expand_spread(
     source: &SourceFile,
     scope: &mut ScopeStack,
 ) -> Result<Vec<ExpandedWord>, RuntimeError> {
+    let binding_types = analyze_raw_expression(expression.clone(), source, scope)?;
     expand_spread_with_context(
         expression,
         item_span,
         source,
         scope,
         &Environment::new(),
-        Arc::new(RuntimeBindingTypes::default()),
+        binding_types,
     )
 }
 
@@ -2825,6 +2947,7 @@ fn word_encoding(value: &Value) -> Option<OsString> {
         Value::Bool(flag) => Some(OsString::from(if *flag { "true" } else { "false" })),
         Value::Int(integer) => Some(OsString::from(integer.to_string())),
         Value::Float(float) => Some(OsString::from(float.to_string())),
+        Value::Number(number) => Some(OsString::from(number.to_string())),
         Value::String(text) => Some(OsString::from(text.as_ref())),
         Value::Path(path) => Some(path.as_os_str().to_os_string()),
         Value::Duration(duration) => Some(OsString::from(duration.to_string())),
@@ -3206,11 +3329,31 @@ impl Evaluator<'_, '_> {
     fn assignment(&mut self, assignment: &Assignment, scope: &mut ScopeStack) -> Eval<()> {
         let name = self.text(assignment.target.name.span()).to_owned();
         self.check_legacy_assignment(&name, scope, assignment.target.span)?;
+        let compound = crate::module::is_compound_assignment(assignment);
+        let inferred_numeric = if compound && scope.declared_type(&name).is_none() {
+            scope
+                .get(&name)
+                .filter(|value| matches!(value, Value::Int(_) | Value::Float(_) | Value::Number(_)))
+                .and_then(runtime_value_type)
+        } else {
+            None
+        };
         let expected = scope
             .declared_type(&name)
-            .filter(|ty| ty.contains_number())
+            .filter(|ty| ty.contains_numeric())
             .cloned();
         let value = self.expression_with_expected(&assignment.value, scope, expected.as_ref())?;
+        if let Some(expected) = inferred_numeric
+            && !expected.accepts(&value)
+        {
+            return Err(self.error(
+                RuntimeErrorKind::BindingTypeMismatch {
+                    expected,
+                    actual: value.family_name(),
+                },
+                assignment.value.span(),
+            ));
+        }
         let hint = self.binding_value_type(&assignment.value, &value, scope);
         scope.assign_admitted(&name, value).map_err(|error| {
             let span = if matches!(error, ScopeError::TypeMismatch { .. }) {
@@ -3260,14 +3403,23 @@ impl Evaluator<'_, '_> {
             _ => None,
         };
         let index = self.expression(&assignment.index, scope)?;
-        let Value::Int(position) = index else {
-            return Err(self.operation(
-                OperationError::UnsupportedOperands {
-                    operator: "[]",
-                    operands: vec![original.family_name(), index.family_name()],
-                },
-                assignment.index.span(),
-            ));
+        let position = match index {
+            Value::Int(position) => position,
+            Value::Number(position) => {
+                self.check_cancel(assignment.index.span())?;
+                self.charge(assignment.index.span())?;
+                operation::decimal_position(position, "[]")
+                    .map_err(|error| self.operation(error, assignment.index.span()))?
+            }
+            _ => {
+                return Err(self.operation(
+                    OperationError::UnsupportedOperands {
+                        operator: "[]",
+                        operands: vec![original.family_name(), index.family_name()],
+                    },
+                    assignment.index.span(),
+                ));
+            }
         };
         let position = crate::operation::checked_position(position, items.len())
             .map_err(|error| self.operation(error, assignment.index.span()))?;
@@ -3760,7 +3912,7 @@ impl Evaluator<'_, '_> {
             Pattern::Wildcard(_) => Ok(true),
             Pattern::Literal(literal) => {
                 let expected = self.literal(literal, scope)?;
-                Ok(&expected == subject)
+                self.values_equal(&expected, subject, literal.span())
             }
             Pattern::Binding(identifier) => {
                 let span = identifier.span();
@@ -4342,7 +4494,7 @@ impl Evaluator<'_, '_> {
             ExpressionKind::Index(index) => {
                 let target = self.expression(&index.target, scope)?;
                 let position = self.expression(&index.index, scope)?;
-                operation::index(&target, &position).map_err(|error| self.operation(error, span))
+                self.index_value(&target, position, index.index.span(), span)
             }
             ExpressionKind::Slice(slice) => self
                 .slice_expression(slice, scope, expected, span, false)
@@ -4364,9 +4516,21 @@ impl Evaluator<'_, '_> {
                 result.map_err(|error| self.operation(error, span))
             }
             ExpressionKind::Binary(binary) => {
-                let left = self.expression(&binary.left, scope)?;
-                let right = self.expression(&binary.right, scope)?;
-                self.binary(*binary.operator.kind(), &left, &right, span)
+                let mut left = self.expression(&binary.left, scope)?;
+                let mut right = self.expression(&binary.right, scope)?;
+                let operator = *binary.operator.kind();
+                if matches!(
+                    operator,
+                    BinaryOperator::Range | BinaryOperator::RangeInclusive
+                ) && matches!(left, Value::Int(_) | Value::Number(_))
+                    && matches!(right, Value::Int(_) | Value::Number(_))
+                {
+                    left = self.project_number_position(left, "..", binary.left.span())?;
+                    right = self.project_number_position(right, "..", binary.right.span())?;
+                } else if operator == BinaryOperator::In && matches!(right, Value::Range(_)) {
+                    left = self.project_number_position(left, "in", binary.left.span())?;
+                }
+                self.binary(operator, &left, &right, span)
             }
         }
     }
@@ -4394,7 +4558,7 @@ impl Evaluator<'_, '_> {
             self.binding_types.expression_type(expression.span())?,
             &self.current_type_arguments,
         );
-        if !value_type.contains_number()
+        if !value_type.contains_numeric()
             && !matches!(
                 expression.kind(),
                 ExpressionKind::If(_)
@@ -4415,12 +4579,22 @@ impl Evaluator<'_, '_> {
         scope: &ScopeStack,
     ) -> Option<ValueType> {
         crate::module::value_name_span(expression)
-            .and_then(|span| scope.inferred_type(self.text(span)))
+            .and_then(|span| {
+                let name = self.text(span);
+                scope.inferred_type(name).or_else(|| {
+                    scope
+                        .declared_type(name)
+                        .filter(|ty| ty.contains_numeric() || **ty == ValueType::Any)
+                })
+            })
             .cloned()
             .or_else(|| {
                 let mut expression = expression;
                 while let ExpressionKind::GroupedJob(chain) = expression.kind() {
                     expression = crate::module::single_value_expression(chain)?;
+                }
+                if self.binding_types.expression_type(expression.span()) == Some(&ValueType::Any) {
+                    return Some(ValueType::Any);
                 }
                 self.binding_types
                     .inferred_map_type(expression.span())
@@ -4445,7 +4619,7 @@ impl Evaluator<'_, '_> {
         if let Some(value_type) = name.and_then(|name| scope.value_type(name)) {
             let value_type =
                 crate::module::substitute_type(value_type, &self.current_type_arguments);
-            if value_type.contains_number() {
+            if value_type.contains_numeric() {
                 return Some(value_type);
             }
         }
@@ -4711,7 +4885,7 @@ impl Evaluator<'_, '_> {
     }
 
     fn binary(
-        &self,
+        &mut self,
         operator: BinaryOperator,
         left: &Value,
         right: &Value,
@@ -4729,6 +4903,73 @@ impl Evaluator<'_, '_> {
                 message: "Docker target identities have no equality operation".to_owned(),
             }, span));
         }
+        if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+            let equal = self.values_equal(left, right, span)?;
+            return Ok(Value::Bool(if operator == BinaryOperator::Equal {
+                equal
+            } else {
+                !equal
+            }));
+        }
+        if operator == BinaryOperator::In
+            && let Value::List(items) = right
+        {
+            for item in items.iter() {
+                self.check_cancel(span)?;
+                self.charge(span)?;
+                if self.values_equal(left, item, span)? {
+                    return Ok(Value::Bool(true));
+                }
+            }
+            return Ok(Value::Bool(false));
+        }
+        if let Some(result) = operation::decimal_binary(operator, left, right, &mut || {
+            self.check_cancel(span)?;
+            self.charge(span)
+        }) {
+            use crate::decimal::KernelError;
+            let name = match operator {
+                BinaryOperator::Add => "+",
+                BinaryOperator::Subtract => "-",
+                BinaryOperator::Multiply => "*",
+                BinaryOperator::Divide => "/",
+                BinaryOperator::Remainder => "%",
+                _ => unreachable!("checked decimal arithmetic operator"),
+            };
+            return result.map_err(|error| match error {
+                KernelError::Operation(reason) => self.operation(
+                    OperationError::Decimal {
+                        operator: name,
+                        reason,
+                    },
+                    span,
+                ),
+                KernelError::DivisionByZero => {
+                    self.operation(OperationError::DivisionByZero { operator: name }, span)
+                }
+                KernelError::Interrupted(abort) => abort,
+                KernelError::Input(_) => unreachable!("arithmetic does not parse source literals"),
+            });
+        }
+        if matches!(
+            operator,
+            BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual
+        ) && matches!(
+            (left, right),
+            (Value::Number(_), _) | (_, Value::Number(_)) | (Value::List(_), Value::List(_))
+        ) {
+            let ordering = self.compare_list_keys(left, right, span)?;
+            return Ok(Value::Bool(match operator {
+                BinaryOperator::Less => ordering.is_lt(),
+                BinaryOperator::LessEqual => ordering.is_le(),
+                BinaryOperator::Greater => ordering.is_gt(),
+                BinaryOperator::GreaterEqual => ordering.is_ge(),
+                _ => unreachable!("checked comparison operator"),
+            }));
+        }
         let map = |result: Result<Value, OperationError>| {
             result.map_err(|error| self.operation(error, span))
         };
@@ -4742,8 +4983,9 @@ impl Evaluator<'_, '_> {
             BinaryOperator::LessEqual => map(operation::less_equal(left, right)),
             BinaryOperator::Greater => map(operation::greater(left, right)),
             BinaryOperator::GreaterEqual => map(operation::greater_equal(left, right)),
-            BinaryOperator::Equal => Ok(operation::equal(left, right)),
-            BinaryOperator::NotEqual => Ok(operation::not_equal(left, right)),
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                unreachable!("equality handled above")
+            }
             BinaryOperator::In => map(operation::member(left, right)),
             BinaryOperator::Range => map(operation::range(left, right, false)),
             BinaryOperator::RangeInclusive => map(operation::range(left, right, true)),
@@ -4755,8 +4997,7 @@ impl Evaluator<'_, '_> {
         match literal.kind() {
             LiteralKind::Null => Ok(Value::Null),
             LiteralKind::Boolean(value) => Ok(Value::Bool(*value)),
-            LiteralKind::Integer => self.integer(span),
-            LiteralKind::Float => self.float(span),
+            LiteralKind::Integer | LiteralKind::Float => self.numeric_literal(span),
             LiteralKind::SingleQuoted => {
                 let retained = span.end().saturating_sub(span.start()).saturating_sub(2);
                 self.retain_collection_bytes(retained, span)?;
@@ -4769,29 +5010,39 @@ impl Evaluator<'_, '_> {
         }
     }
 
-    fn integer(&self, span: Span) -> Eval<Value> {
-        let raw = self.text(span);
-        let parsed = if let Some(hex) = strip_base(raw, "0x", "0X") {
-            i64::from_str_radix(hex, 16)
-        } else if let Some(octal) = strip_base(raw, "0o", "0O") {
-            i64::from_str_radix(octal, 8)
-        } else if let Some(binary) = strip_base(raw, "0b", "0B") {
-            i64::from_str_radix(binary, 2)
+    fn numeric_literal(&mut self, span: Span) -> Eval<Value> {
+        use crate::numeric_literal::NumericLiteral;
+        let checked = if let Some(checked) = self.binding_types.numeric_literal(span) {
+            checked
         } else {
-            raw.parse::<i64>()
+            if self.binding_types.has_expression_analysis(span.source_id()) {
+                return Err(self.error(
+                    RuntimeErrorKind::Unsupported {
+                        feature: "numeric literal without resolved source type",
+                    },
+                    span,
+                ));
+            }
+            let source = Arc::clone(&self.source);
+            let raw = source
+                .slice(span)
+                .expect("parsed literal belongs to its source");
+            NumericLiteral::construct(raw, &ValueType::Number, &mut || {
+                self.check_cancel(span)?;
+                self.charge(span)
+            })?
         };
-        parsed
-            .map(Value::Int)
-            .map_err(|_| self.error(RuntimeErrorKind::IntegerLiteralOverflow, span))
-    }
-
-    fn float(&self, span: Span) -> Eval<Value> {
-        let raw = self.text(span);
-        raw.parse::<f64>()
-            .ok()
-            .and_then(|value| crate::FiniteFloat::new(value).ok())
-            .map(Value::from)
-            .ok_or_else(|| self.error(RuntimeErrorKind::FloatLiteralOverflow, span))
+        match checked {
+            NumericLiteral::Int(value) => value
+                .map(Value::Int)
+                .ok_or_else(|| self.error(RuntimeErrorKind::IntegerLiteralOverflow, span)),
+            NumericLiteral::Float(value) => value
+                .map(Value::Float)
+                .ok_or_else(|| self.error(RuntimeErrorKind::FloatLiteralOverflow, span)),
+            NumericLiteral::Number(value) => value
+                .map(Value::Number)
+                .map_err(|reason| self.error(RuntimeErrorKind::NumberLiteral { reason }, span)),
+        }
     }
 
     fn record_key(&mut self, key: &RecordKey, scope: &mut ScopeStack) -> Eval<String> {
@@ -5122,6 +5373,13 @@ impl Evaluator<'_, '_> {
             ));
         }
         Ok(())
+    }
+
+    fn values_equal(&mut self, left: &Value, right: &Value, span: Span) -> Eval<bool> {
+        left.equals_with(right, &mut || {
+            self.check_cancel(span)?;
+            self.charge(span)
+        })
     }
 
     fn check_legacy_assignment(&self, name: &str, scope: &ScopeStack, span: Span) -> Eval<()> {
@@ -5629,13 +5887,14 @@ impl Evaluator<'_, '_> {
                 };
                 let position = self.expression(&index.index, scope)?;
                 let result_type = match (target_type, &position) {
-                    (Some(ValueType::List(element)), Value::Int(_)) => *element,
-                    (Some(ValueType::String), Value::Int(_)) => ValueType::String,
+                    (Some(ValueType::List(element)), Value::Int(_) | Value::Number(_)) => *element,
+                    (Some(ValueType::String), Value::Int(_) | Value::Number(_)) => {
+                        ValueType::String
+                    }
                     _ => ValueType::Any,
                 };
-                operation::index(&target, &position)
+                self.index_value(&target, position, index.index.span(), expression.span())
                     .map(|value| (value, Some(result_type)))
-                    .map_err(|error| self.operation(error, expression.span()))
             }
             ExpressionKind::Slice(slice) => {
                 self.charge(expression.span())?;
@@ -5777,14 +6036,55 @@ impl Evaluator<'_, '_> {
         )
     }
 
-    fn slice_endpoint(&self, value: Value, span: Span) -> Eval<i64> {
+    fn slice_endpoint(&mut self, value: Value, span: Span) -> Eval<i64> {
         match value {
             Value::Int(endpoint) => Ok(endpoint),
+            Value::Number(endpoint) => {
+                self.check_cancel(span)?;
+                self.charge(span)?;
+                operation::decimal_position(endpoint, "slice")
+                    .map_err(|error| self.operation(error, span))
+            }
             _ => Err(self.slice_argument_error(
-                format!("expected an Int endpoint, found {}", value.family_name()),
+                format!(
+                    "expected an Int or integral Number endpoint, found {}",
+                    value.family_name()
+                ),
                 span,
             )),
         }
+    }
+
+    fn project_number_position(
+        &mut self,
+        value: Value,
+        operator: &'static str,
+        span: Span,
+    ) -> Eval<Value> {
+        if let Value::Number(number) = value {
+            self.check_cancel(span)?;
+            self.charge(span)?;
+            operation::decimal_position(number, operator)
+                .map(Value::Int)
+                .map_err(|error| self.operation(error, span))
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn index_value(
+        &mut self,
+        target: &Value,
+        position: Value,
+        position_span: Span,
+        expression_span: Span,
+    ) -> Eval<Value> {
+        let position = if matches!(target, Value::List(_) | Value::String(_)) {
+            self.project_number_position(position, "[]", position_span)?
+        } else {
+            position
+        };
+        operation::index(target, &position).map_err(|error| self.operation(error, expression_span))
     }
 
     fn slice_bounds(
@@ -6024,14 +6324,7 @@ impl Evaluator<'_, '_> {
                     && !operation.type_parameters().is_empty()
                     && operation.implementation() != crate::operation::StandardOperation::Length;
                 for (index, argument) in call.arguments.iter().enumerate() {
-                    let input = overload.map(|overload| {
-                        let crate::operation::OperationInputType::Value(input) =
-                            overload.parameters()[index].input()
-                        else {
-                            unreachable!("value call parameter")
-                        };
-                        input
-                    });
+                    let input = overload.map(|_| operation.inference_input(index));
                     let expected =
                         input.map(|input| crate::module::substitute_type(input, &substitutions));
                     // Unbound descriptor parameters are not concrete evidence
@@ -6070,16 +6363,10 @@ impl Evaluator<'_, '_> {
                 let result_type = overload.map_or(ValueType::Any, |overload| {
                     crate::module::substitute_type(overload.result(), &substitutions)
                 });
-                let broad_abs = operation.implementation()
-                    == crate::operation::StandardOperation::Abs
-                    && self.argument_type(&call.arguments[0], &arguments[0], scope)
-                        == Some(ValueType::Number);
                 self.admit_shape(|| type_arguments.iter().map(shape::Node::Type), span)?;
                 let value = self.execute_operation(&operation, arguments, &type_arguments, span)?;
                 self.admit_value(&value, span)?;
-                let result_type = if broad_abs {
-                    ValueType::Number
-                } else if operation.implementation().is_math() {
+                let result_type = if operation.implementation().is_math() {
                     runtime_value_type(&value).expect("numeric result")
                 } else {
                     result_type
@@ -6097,7 +6384,7 @@ impl Evaluator<'_, '_> {
         }
         if let ExpressionKind::Name(reference) = call.callee.kind() {
             let name = self.text(reference.name.span());
-            if let Some(intrinsic) = ExpressionIntrinsic::lookup(name)
+            if let Some(intrinsic) = ExpressionIntrinsic::legacy_lookup(name)
                 && scope.get(name).is_none()
             {
                 return Err(self.error(
@@ -6467,7 +6754,7 @@ impl Evaluator<'_, '_> {
         } else {
             if let (Some(result_type), Some(expected_result)) = (
                 &function.result_type,
-                expected_result.filter(|ty| ty.contains_number()),
+                expected_result.filter(|ty| ty.contains_numeric()),
             ) {
                 infer_runtime_type_value(result_type, expected_result, &mut substitutions);
             }
@@ -6921,7 +7208,26 @@ impl Evaluator<'_, '_> {
                     .glob(&argument, span)
                     .map(|value| (value, intrinsic.result_type()));
             }
-            ExpressionIntrinsic::Float | ExpressionIntrinsic::Int => {}
+            ExpressionIntrinsic::Float | ExpressionIntrinsic::Int | ExpressionIntrinsic::Number => {
+            }
+        }
+        if let Some(result) = operation::decimal_conversion(intrinsic, &argument, &mut || {
+            self.check_cancel(span)?;
+            self.charge(span)
+        }) {
+            return result
+                .map(|value| (value, intrinsic.result_type()))
+                .map_err(|error| match error {
+                    crate::decimal::KernelError::Interrupted(abort) => abort,
+                    crate::decimal::KernelError::Operation(reason) => self.operation(
+                        OperationError::Decimal {
+                            operator: intrinsic.name(),
+                            reason,
+                        },
+                        span,
+                    ),
+                    _ => unreachable!("decimal conversion only returns operation errors"),
+                });
         }
         intrinsic
             .invoke(&argument)
@@ -7187,6 +7493,7 @@ pub(crate) fn runtime_value_type(value: &Value) -> Option<ValueType> {
         Value::Bool(_) => ValueType::Bool,
         Value::Int(_) => ValueType::Int,
         Value::Float(_) => ValueType::Float,
+        Value::Number(_) => ValueType::Number,
         Value::String(_) => ValueType::String,
         Value::Bytes(_) => ValueType::Bytes,
         Value::Path(_) => ValueType::Path,
@@ -7314,6 +7621,38 @@ pub(crate) fn retained_function_signature(
     callable
         .binding_types
         .owned_function_signature(callable.family.source.id(), callable.family.origin_span)
+}
+
+pub(crate) fn retained_callback_shape(value: &Value) -> Option<crate::operation::CallbackShape> {
+    let Value::Callable(callable) = value else {
+        return None;
+    };
+    let callable = (callable.as_ref() as &dyn Any).downcast_ref::<CallableValue>()?;
+    Some(callable.resolved_callback_shape())
+}
+
+impl CallableValue {
+    fn resolved_callback_shape(&self) -> crate::operation::CallbackShape {
+        let mut captured = self.captured_type_arguments.clone();
+        for parameter in &self.family.type_parameters {
+            captured.remove(parameter.name());
+        }
+        crate::operation::CallbackShape {
+            action: self
+                .binding_types
+                .function_signature(self.family.source.id(), self.family.origin_span)
+                .is_some_and(|signature| signature.kind() == crate::module::CallableKind::Action),
+            generics: self.family.type_parameters.clone(),
+            parameters: self
+                .parameters
+                .iter()
+                .map(|parameter| crate::module::substitute_type(&parameter.value_type, &captured))
+                .collect(),
+            result: self.result_type.as_ref().map_or(ValueType::Any, |result| {
+                crate::module::substitute_type(result, &captured)
+            }),
+        }
+    }
 }
 
 pub(crate) fn restore_callable(
@@ -7880,10 +8219,6 @@ fn loop_index(position: u64) -> Result<i64, RuntimeErrorKind> {
     i64::try_from(position).map_err(|_| RuntimeErrorKind::LoopIndexOverflow)
 }
 
-fn strip_base<'text>(raw: &'text str, lower: &str, upper: &str) -> Option<&'text str> {
-    raw.strip_prefix(lower).or_else(|| raw.strip_prefix(upper))
-}
-
 /// Decodes one validated double-quoted escape token (`\X` or `\u{H...}`).
 ///
 /// A `Complete` parse guarantees the token is one of the ratified double-quote
@@ -7997,7 +8332,7 @@ mod tests {
 
     #[test]
     fn callable_from_a_match_arm_restores_its_original_capture() {
-        let text = "(match [7] { [item] => { {|| -> Int item} }; _ => { {|| -> Int 0} } })";
+        let text = "(match [@int(7)] { [item] => { {|| -> Int item} }; _ => { {|| -> Int 0} } })";
         let source = Arc::new(SourceFile::new(
             SourceId::new(0),
             "match-callable.opaal",

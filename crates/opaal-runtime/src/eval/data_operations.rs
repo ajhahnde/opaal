@@ -1,6 +1,5 @@
 //! Host-free codecs and a strict decoder sharing the caller's live budget.
 
-use std::io::{self, Read};
 use std::sync::Arc;
 
 use opaal_syntax::Span;
@@ -420,64 +419,24 @@ impl JsonDecoder<'_, '_, '_, '_> {
 
     fn number(&mut self) -> Eval<Value> {
         let start = self.cursor;
-        while matches!(
-            self.peek(),
-            Some(b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
-        ) {
+        while self.peek().is_some_and(crate::format::json_number_byte) {
             self.bump()?;
-        }
-        // serde owns syntax and numeric rounding. Its second scan also polls
-        // and charges per chunk, even for a hostile multi-megabyte token.
-        let mut abort = None;
-        let reader = NumberReader {
-            input: &self.input[start..self.cursor],
-            cursor: 0,
-            evaluator: self.evaluator,
-            span: self.span,
-            abort: &mut abort,
-        };
-        let mut deserializer = serde_json::Deserializer::from_reader(reader);
-        let result = crate::format::json_number(&mut deserializer).and_then(|value| {
-            deserializer.end()?;
-            Ok(value)
-        });
-        if let Some(abort) = abort {
-            return Err(abort);
-        }
-        result.map_err(|_| self.failure("DATA016", format!("invalid JSON number at byte {start}")))
-    }
-}
-
-struct NumberReader<'a, 'b, 'host, 'sources> {
-    input: &'a [u8],
-    cursor: usize,
-    evaluator: &'b mut Evaluator<'host, 'sources>,
-    span: Span,
-    abort: &'b mut Option<Abort>,
-}
-
-impl Read for NumberReader<'_, '_, '_, '_> {
-    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        if self.cursor == self.input.len() || output.is_empty() {
-            return Ok(0);
-        }
-        if self.cursor.is_multiple_of(CHUNK) {
-            let result = self
-                .evaluator
-                .check_cancel(self.span)
-                .and_then(|()| self.evaluator.charge(self.span));
-            if let Err(abort) = result {
-                *self.abort = Some(abort);
-                return Err(io::Error::other("JSON number evaluation stopped"));
+            if self.cursor - start > crate::decimal::TOKEN_LIMIT {
+                return Err(self.failure("DATA016", format!("invalid JSON number at byte {start}")));
             }
         }
-        let count = output
-            .len()
-            .min(CHUNK - self.cursor % CHUNK)
-            .min(self.input.len() - self.cursor);
-        output[..count].copy_from_slice(&self.input[self.cursor..self.cursor + count]);
-        self.cursor += count;
-        Ok(count)
+        let token = &self.input[start..self.cursor];
+        match crate::format::json_number(token, &mut || {
+            self.evaluator.check_cancel(self.span)?;
+            self.evaluator.charge(self.span)
+        }) {
+            Ok(number) => Ok(Value::Number(number)),
+            Err(crate::decimal::KernelError::Interrupted(abort)) => Err(abort),
+            Err(crate::decimal::KernelError::Input(_)) => {
+                Err(self.failure("DATA016", format!("invalid JSON number at byte {start}")))
+            }
+            _ => unreachable!("JSON numbers are exact inputs"),
+        }
     }
 }
 
@@ -742,7 +701,7 @@ mod tests {
                 );
             }
         }
-        let number = format!("0.{}1", "0".repeat(CHUNK * 2));
+        let number = format!("0.{}1", "0".repeat(crate::decimal::TOKEN_LIMIT - 3));
         let mut budget = ResourceBudget::opaal();
         assert!(
             decode(
@@ -753,7 +712,7 @@ mod tests {
             .is_ok()
         );
         let steps = budget.used_steps;
-        assert!(steps >= 9); // Three chunks each for UTF8, token scan and serde.
+        assert!(steps >= 16); // The shared decimal parser charges its bounded digit work.
         assert!(
             decode(
                 number.as_bytes().to_vec(),
@@ -767,6 +726,15 @@ mod tests {
             &mut ResourceBudget::steps(steps - 1),
             CancellationToken::never()
         )));
+        let excessive = format!("0.{}1", "0".repeat(crate::decimal::TOKEN_LIMIT - 2));
+        assert!(
+            error_message(decode(
+                excessive.into_bytes(),
+                &mut ResourceBudget::opaal(),
+                CancellationToken::never()
+            ))
+            .contains("DATA016")
+        );
         let mut invalid = vec![b' '; CHUNK - 1];
         invalid.extend_from_slice(&[0xf0, 0x9f, 0x98]);
         assert!(
@@ -854,8 +822,11 @@ mod tests {
                 vec![(Arc::from("_value"), Value::string("sensitive"))],
             )));
             let input = Value::list(vec![
+                Value::Number("0.3".parse().unwrap()),
                 Record::new(vec![("nested".into(), secret)]).unwrap().into(),
             ]);
+            let direct = crate::data::json_encode(&input).unwrap_err().to_string();
+            assert!(direct.contains("DATA013") && !direct.contains("sensitive"));
             let error = error_message(run(
                 "json_encode",
                 input,
@@ -1002,7 +973,7 @@ mod tests {
             );
             assert!(matches!(
                 result,
-                Ok(HostedEvaluationOutcome::Value(Value::Int(7)))
+                Ok(HostedEvaluationOutcome::Value(Value::Number(n))) if n.to_string() == "7"
             ));
         }
     }

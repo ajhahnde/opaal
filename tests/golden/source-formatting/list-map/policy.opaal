@@ -4,6 +4,7 @@ export action verify() -> Int
 {
     effects {
     }
-    let marks = list::map([1, 2], {|x| x + 1})
+    let counts: List[Int] = [1, 2]
+    let marks = list::map(counts, {|x| x + 1})
     return marks[1]
 }

@@ -66,14 +66,14 @@
       "role": "runtime-negative",
       "reason": "The checker accepts the source; executing the rethrown math domain error fails under the numeric qualification assertions.",
       "assertion": "ci/qualify_numeric_operations.py",
-      "sha256": "3d4fa29cbb0369a704a978a039bdab932e97adaf9b698ba6b53cdd601b383494"
+      "sha256": "8ec30cfa08f8ff2b17ec01408b591542aba2e7b109fdc232158d685fa5e079a7"
     },
     {
       "path": "examples/numeric-report/mixed.opaal",
       "role": "semantic-negative",
       "reason": "Numeric workflow example; domain/type refusals remain negative; no effect executes during format.",
       "assertion": "ci/qualify_numeric_operations.py",
-      "sha256": "61f48e6a14176332ab38708f4118b3fab439eba6fee0ecc459dbf7c5483ec92a"
+      "sha256": "3857fce8be7c72b7ee3611bb2028ed1cd2a21cef3cc7e3a00e25e38119b91d55"
     },
     {
       "path": "examples/numeric-report/report.opaal",
@@ -943,7 +943,7 @@
       "role": "semantic-negative",
       "reason": "Known non-tuple loop element with an exact checker diagnostic.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "60b58e8e9d99141199f3fe970606afbedb3190ce5979648efbbd44860caa66a7"
+      "sha256": "1312f56737fc01c00e0a75e6b295e64f20b721d1df020d8dc97c64389d6c81aa"
     },
     {
       "path": "tests/golden/source-formatting/indexed-iteration/indexed-and-paired.opaal",
@@ -1185,7 +1185,7 @@
       "role": "noncanonical",
       "reason": "Normalize whitespace around the modifier and keep source form and documentation.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "81c829a18bbd1e54edc0cb77440de4fe9034c1bcf399eb954c9be227e0ca1037",
+      "sha256": "e5f3d559721ac37c93c3969fd7abb83ab5a9b98786b07e467ac27ad6e9c4d469",
       "format_diagnostic": "FMT001",
       "format_message": "source is not canonically formatted"
     },
@@ -1557,7 +1557,7 @@
       "role": "refused",
       "reason": "Pure test admission discovers an effect reachable from a slice operand.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "9117365e716e75a607d830a80b0d6b64d88842364fc0be13b1caa3639bb2d268"
+      "sha256": "b028e0c4b3f1398eeabf2e2770bf3dfbccdf6d71358bc14406f4082266d8baa7"
     },
     {
       "path": "tests/golden/source-formatting/list-string-slicing/incomplete.opaal",
@@ -1719,16 +1719,30 @@
     {
       "path": "tests/golden/source-formatting/number-annotations/after.opaal",
       "role": "positive",
-      "reason": "Mixed Number returns, contextual selections, list replacement and numeric operations.",
+      "reason": "Decimal Number returns, contextual selections, list replacement and numeric operations.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "035843a07e31091bda1c635b374cfb862b3946ead906f586983ca8cbb98bc6a9"
+      "sha256": "837361929d448a1183b83004a703f3f7f450011d7dd5ddbab635430d55d170bb"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",
       "role": "positive",
-      "reason": "Portable Number annotation with both runtime outcomes for toolchain compatibility checks.",
+      "reason": "Number annotation with both runtime outcomes under decimal semantics.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "547726b75e984e76fa8ebfc5df9acd716693a4cfbe5ec8cdbe883910c1217a3f"
+      "sha256": "bfac044eacc78ae6bebec36e4d78c222fe21679c023548379c57f2b28654d07d"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/arithmetic.opaal",
+      "role": "positive",
+      "reason": "Exact decimal arithmetic, concrete numeric families, positions and conversions.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "431109e18ebe8de248a7a46176d6583af1e5a4f09f98a63e74db1221c8e17c43"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-binding.opaal",
+      "role": "semantic-negative",
+      "reason": "Stored Number is refused at an Int destination with a source-spanned diagnostic.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "149ceddfbb82e2a9cec89495a03eae8fd6f3d15c927dddf8214c5b523b9c0614"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/bad-dynamic.opaal",
@@ -1747,9 +1761,23 @@
     {
       "path": "tests/golden/source-formatting/number-annotations/before.opaal",
       "role": "positive",
-      "reason": "Existing Any-based mixed numeric workaround used for compatibility checks.",
+      "reason": "Earlier Any-based numeric workaround migrated to decimal arithmetic.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "be01b9e11f609e65ad8ea0e4ee0c4c96b1c668777ccffd2f64c3ae5039391111"
+      "sha256": "412bbde32d0e676482240f16e49504e1009ddc7b78add4103dcc5588e3d46deb"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/decimal-raw-input.opaal",
+      "role": "runtime-negative",
+      "reason": "Interactive decimal arithmetic and recovery after fractional index and division by zero.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "236ca3976cdcd272c19a6284a3662c1466961238622a385ade7f01d3c23cb15e"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/decimal-task.opaal",
+      "role": "positive",
+      "reason": "Exact Number task input and canonical result audit.",
+      "assertion": "ci/qualify_source_formatting.py",
+      "sha256": "4feb51e7b1fe712b4c25c9ecfc9aefae4ff671bfb36e94c6a38bff9de9a54501"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/project-tasks.opaal",
@@ -1777,9 +1805,9 @@
     {
       "path": "tests/golden/source-formatting/number-annotations/unsupported-input.opaal",
       "role": "refused",
-      "reason": "Project task Number input has no exact text binding form.",
+      "reason": "Project task List[Number] has no exact text binding form.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "f5591232a375f837bb4dffc0ee89927e70b2d8282d56074c3854c054f03fe7b6"
+      "sha256": "1cce70f75319f9baf0c9e5429036c905b9c9d24407b13587819be4871dd0a0ad"
     },
     {
       "path": "tests/golden/source-formatting/project/legacy-tasks.opaal",
@@ -1890,7 +1918,7 @@
       "role": "noncanonical",
       "reason": "Same-name record construction and nominal pattern binding; exact values, failures, source identity, authority and shared observers.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "bdf173a8ea03118e0ab9a516a1c90c57341e9dadbc9bc64a995c65af50885b4d",
+      "sha256": "0584e6723041554a1734fe5c897be1899133354ba2b16b89b4fe04d3682fabd0",
       "format_diagnostic": "FMT001",
       "format_message": "source is not canonically formatted"
     },
@@ -1968,7 +1996,7 @@
       "role": "semantic-negative",
       "reason": "Exact diagnostic fixture for tuple pattern and result checking.",
       "assertion": "ci/qualify_source_formatting.py",
-      "sha256": "b181fb88635ac3c7c40134311278d3fb0f8516eda7bf9a954d0baf22acad8a4d"
+      "sha256": "e6845e4d920f97379e53a44ef93d2bfe089fa31fff9edc920d51864589207c24"
     },
     {
       "path": "tests/golden/source-formatting/typed-tuples/wrong-result.opaal",
@@ -2702,14 +2730,14 @@
       "role": "runtime-negative",
       "reason": "runtime-invalid corpus role; owning manifest expectation: binding expects Int, found string",
       "assertion": "tests/opaal-foundation/language/types/manifest.tsv",
-      "sha256": "fd39cbb78219249d6858a80ad641fa54c115675684724c6b4b6fb1546e1ccd53"
+      "sha256": "537b8095037b20a7ecb9a858016e5377daadc3481db0cd20c7f1ab43c2620b85"
     },
     {
       "path": "tests/opaal-foundation/language/types/invalid/destructured-homogeneous-rest-assignment.opaal",
       "role": "runtime-negative",
       "reason": "runtime-invalid corpus role; owning manifest expectation: binding expects List[Int], found list",
       "assertion": "tests/opaal-foundation/language/types/manifest.tsv",
-      "sha256": "bed8f293b893c904724e4b3cdc9e118aa6ce81976bdd6c9c2f6ae0e0736890a4"
+      "sha256": "e5dced696201f08a3be73ec5c31d54367547922781acf13b96dd9f2158bb2e1a"
     },
     {
       "path": "tests/opaal-foundation/language/types/invalid/destructuring-mismatch.opaal",
@@ -3144,7 +3172,7 @@
     },
     {
       "path": "ci/check_product.py",
-      "sha256": "b125d7d6a7205bd658de1cc8e816f965be530387a0a5b427154541e70626e702",
+      "sha256": "bdb63d8ae6976eb56d02d0e5a403a327fefcafa46aecd55df2c51e615e57eef4",
       "source_markers": 15,
       "constructors_or_assertions": [
         "command_json",
@@ -3266,7 +3294,7 @@
     },
     {
       "path": "ci/package_release.py",
-      "sha256": "7741e2f79c259278cf3e06e34bab84b4c81d687682be3a5bed19329536d3508e",
+      "sha256": "c6310840f43bb0af3a152c6cbb77ba074689fa4804391c92ba533618d9722cbf",
       "source_markers": 2,
       "constructors_or_assertions": [
         "main",
@@ -3278,8 +3306,8 @@
     },
     {
       "path": "ci/package_source_formatting.py",
-      "sha256": "3845378be39d0baa431a016f78f7f2ee2d14f6a394cfd8aab90198b293ff6594",
-      "source_markers": 222,
+      "sha256": "58a93ef081e46a6d19e1a625d5455bd6d392341b7da1a05e73627c413a1f5d03",
+      "source_markers": 226,
       "constructors_or_assertions": [
         "main",
         "module constants/imports"
@@ -3311,7 +3339,7 @@
     },
     {
       "path": "ci/qualify_controlled_native_tools.py",
-      "sha256": "9ea43c69ea30ed8c39cb0a16d4acd3d93d173587f5dda9d4ed9673e99393763b",
+      "sha256": "ee31981171c4e1185cdead26fded668f4656b0241d767911adf2cd59a1a3f7de",
       "source_markers": 29,
       "constructors_or_assertions": [
         "accepted",
@@ -3336,7 +3364,7 @@
     },
     {
       "path": "ci/qualify_data_processing.py",
-      "sha256": "7ae529fc909ce60b8c79453bc916a82fbe88f23148a9a18713ec1ced738f2647",
+      "sha256": "edcdb32d19aa5bf17ccbcaf0ae3f79ca6e4bc0212dbac5edb25328589e20881a",
       "source_markers": 23,
       "constructors_or_assertions": [
         "command",
@@ -3356,7 +3384,7 @@
     },
     {
       "path": "ci/qualify_docker_image_checks.py",
-      "sha256": "6516d25b52e0fb191a110b243628a76f138b507e4442770eb1c8f9a02435a3cd",
+      "sha256": "7da07f9d868ee031d66bf4c89c2732684353cc1f26bea6c364edf142f6fc3830",
       "source_markers": 26,
       "constructors_or_assertions": [
         "accepted_run",
@@ -3554,8 +3582,8 @@
     },
     {
       "path": "ci/qualify_source_formatting.py",
-      "sha256": "43f758b14deb9c04643bfce37f35b838139c878cb66e99d292a15d3809e77ef1",
-      "source_markers": 597,
+      "sha256": "2d74148da5ef3981d73927d020bbb5526ae4bda0b89338365c79a5921330a8f0",
+      "source_markers": 602,
       "constructors_or_assertions": [
         "action_declarations",
         "action_position",
@@ -3784,7 +3812,7 @@
     },
     {
       "path": "ci/tests/test_controlled_native_tools.py",
-      "sha256": "f9bb62df7ba300a1788954ac6d7e04bf84ae2d73fd7c00d6a4672d65757250ef",
+      "sha256": "cdff6d6a431a19972139e9a14a003d9b0c5cca2350d03ff0b7aeedf3083bcf32",
       "source_markers": 50,
       "constructors_or_assertions": [
         "completed",
@@ -3851,8 +3879,8 @@
     },
     {
       "path": "ci/tests/test_data_processing_candidate.py",
-      "sha256": "e291f0f583dc1e6aee48c0c5b54069f5fc9979bad10a02fbc3b59a8994d5c35f",
-      "source_markers": 23,
+      "sha256": "da7d1e5f57b00490da2f3b889864d5d054032ac447fdf58f12622c76b0299d83",
+      "source_markers": 25,
       "constructors_or_assertions": [
         "extract",
         "package",
@@ -3863,6 +3891,7 @@
         "test_manifest_requires_full_source_identity",
         "test_measurement_worker_preserves_bytes_and_rejects_failed_children",
         "test_member_hash_and_checksum_sidecar_are_each_required",
+        "test_member_inventory_limit_is_specific_to_formatting_fixtures",
         "test_metadata_expansion_and_oversize_manifest_are_refused_before_extraction",
         "test_producer_refuses_duplicate_traversal_and_symlink_inputs",
         "test_traversal_links_duplicates_wrong_modes_and_oversize_members_are_refused",
@@ -4198,7 +4227,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/check_json.rs",
-      "sha256": "497f4f473aa98084164d1776f4287c8f8d81e8e333408e5563a4a0194fa9b9b7",
+      "sha256": "88c07b3dab1cc4d7eb803a3cd208d168c6a6c03d81848343bd334358b7cd21d4",
       "source_markers": 47,
       "constructors_or_assertions": [
         "budget_refusal_discards_partial_report_and_preserves_human_failure_text",
@@ -4591,7 +4620,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/project_doctor.rs",
-      "sha256": "ca21fda20b48bb12b69c8cfa1398ea802096e61b4b9af7144165c5b93736f526",
+      "sha256": "7bcd686fdeaf403eb0e0ef6d3659f141736e294a0bd3a28e169be7957d66e757",
       "source_markers": 4,
       "constructors_or_assertions": [
         "cli_does_not_read_streamed_stdin_or_execute_initializers",
@@ -4627,7 +4656,7 @@
     },
     {
       "path": "crates/opaal-cli/tests/project_preparation.rs",
-      "sha256": "d2c323c95425aa1f415be503e8ccefc2ffbc73cb33a48637cd91d0c6db6b7934",
+      "sha256": "32bac966c91e294005a22349cbc6885ba42ee001f7a289c8e1c8e7cb4304334e",
       "source_markers": 4,
       "constructors_or_assertions": [
         "fixed_offline_assets_match_maintained_sources_and_private_modes"
@@ -4737,12 +4766,14 @@
     },
     {
       "path": "crates/opaal-cli/tests/task_run.rs",
-      "sha256": "17cd47e39784dcc80be50a3fe885c8e74a930b03d892995718fd9198e8763730",
-      "source_markers": 17,
+      "sha256": "ef545a7f8872c43d6df3c0752e6bf2a308c7db067f5962704265ef8fb2eb6412",
+      "source_markers": 21,
       "constructors_or_assertions": [
+        "accepted_number_task_binds_raw_text_and_audits_canonical_decimal_bytes",
         "accepted_task_keeps_scalar_evidence_and_omits_tuple_digests",
         "builtin_calls_preserve_pure_task_evidence_and_source_identity",
         "explanation_is_passive_safe_and_conservative_for_legacy_or_missing_evidence",
+        "prior_toolchain_plan_refuses_before_creating_evidence",
         "project_checker_and_planner_reject_script_arguments_before_execution",
         "pure_task_views_compare_the_receipts_metadata_projection_and_allow_discarded_output",
         "rewriting_imports_stales_the_plan_before_effects_and_fresh_grouped_execution_keeps_outcomes",
@@ -4858,7 +4889,7 @@
     },
     {
       "path": "crates/opaal-lsp/tests/queries.rs",
-      "sha256": "9109793055bd1297e3f519cda900e870f7c583c724380b6fb4b48112ce36e8fd",
+      "sha256": "b6ebfe039c9e9fe5153568d816ee19401860c9bee0c03c68851ab8fbd443a9a8",
       "source_markers": 73,
       "constructors_or_assertions": [
         "callback_operation_signatures_show_relations_and_argument_positions",
@@ -5324,12 +5355,13 @@
     },
     {
       "path": "crates/opaal-runtime/src/capsule.rs",
-      "sha256": "4332e2234f6faabefad99b53ec5689eabb056efe616291c2382059f9f7e6bbac",
-      "source_markers": 32,
+      "sha256": "7d3bb166400b71167436526e62e516d708787a3404e5402bed55b873b7b420bb",
+      "source_markers": 37,
       "constructors_or_assertions": [
         "capsule_capture_and_completion_preserve_legacy_and_bound_tuple_links",
         "capsule_preserves_capture_limits_above_the_u32_range",
         "capsule_refuses_truncation_versions_lengths_and_allocation_bombs",
+        "decimal_literal_selection_is_reconstructed_for_callables",
         "decode_callable",
         "decode_source",
         "load",
@@ -5343,7 +5375,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval.rs",
-      "sha256": "5eaeaf0d2b08244ae0c47ded1b3b18a45cdf03cb1c23fa56933e272d2025ce81",
+      "sha256": "904164ba3dd7670820a8cf39d3fd9084ffb179d83315bbe57fa1a1555a538b9f",
       "source_markers": 22,
       "constructors_or_assertions": [
         "ambient_process_policy_propagates_into_lazy_transform_closures",
@@ -5364,7 +5396,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/data_operations.rs",
-      "sha256": "1bce4fd6296d24db3ca6fd2c927da39f8b977e6b2f2bc80620e65a8884f9083d",
+      "sha256": "81048c7e91d144eeb570da805f315cb8755e5ca2fea49d363df9e97ceb565c0d",
       "source_markers": 4,
       "constructors_or_assertions": [
         "execute_chain",
@@ -5376,7 +5408,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/list_operations.rs",
-      "sha256": "b9c743b209342c9574fb973305feba7c9aea5f9259ac1a752d6c5bb48adb1803",
+      "sha256": "3956de00427abca9c173983294d34abd07ac43492fc28f4c164b2c6a43444f84",
       "source_markers": 2,
       "constructors_or_assertions": [
         "run"
@@ -5398,7 +5430,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/string_operations.rs",
-      "sha256": "b9c05fac17a33f282d6df864ce38904abd72bce80f71261b1f2c71de6888be5e",
+      "sha256": "e34e6b5157daaa532e876b5b94272c7490753ac7915e452af45f6e99472db6c2",
       "source_markers": 2,
       "constructors_or_assertions": [
         "run"
@@ -5409,7 +5441,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/tests/callable_classification.rs",
-      "sha256": "61f31fac89c9ac851de2af45882ddfb4855f212f371bf12a740804ccc3f52a53",
+      "sha256": "a39a228536b0ddf04b6d41744f91ddd0cab26515851264d25bdd4a8636c5d80c",
       "source_markers": 82,
       "constructors_or_assertions": [
         "closures_and_repeated_calls_keep_fact_and_parse_count",
@@ -5436,7 +5468,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/tests/indexed_list_replacement.rs",
-      "sha256": "5894a916e525a4c0f8d4fa83e93ae39ea05a60f16b2f808fff1ebbd429a0025c",
+      "sha256": "698c4f3f78e1e2e7ec867983b08160c149c8da298afa8e2a4e134e71fe509c76",
       "source_markers": 5,
       "constructors_or_assertions": [
         "callable_occurring_only_in_index_survives_capsule_roundtrip",
@@ -5448,7 +5480,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/tests/numeric_operations.rs",
-      "sha256": "a8aaede725c903ad63e0bf54883292fddc072d68faf9ad22e3c7feb35d695161",
+      "sha256": "3b3430af5bd64c4946e2f55d3f17e7e9ec96c54ad0864f785c36cdf6fa66fd8d",
       "source_markers": 4,
       "constructors_or_assertions": [
         "execute",
@@ -5461,7 +5493,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/tests/random_operations.rs",
-      "sha256": "5167683b15f4f239395af3a6e7555986bf87d1cd07bb1dae1d2717ba9b9de984",
+      "sha256": "81ddbc03833e05b0014e61ebd7c7b83f4433ae19b49968402fa8dc6b5a18958f",
       "source_markers": 6,
       "constructors_or_assertions": [
         "declared_action_uses_the_same_operation_and_rejects_a_wrong_host_result",
@@ -5476,7 +5508,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/eval/tests/slices.rs",
-      "sha256": "8e084d0d930debaa3d8a23c434cd5e12db7961158990ece7b3c3ed621f910982",
+      "sha256": "795d82498312e54a7037394306e886726ce281cfeec9186e23026ce863ab1c49",
       "source_markers": 5,
       "constructors_or_assertions": [
         "callable_defined_inside_a_slice_endpoint_can_be_restored",
@@ -5513,7 +5545,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/module.rs",
-      "sha256": "05ec5ed617fd1f7b4f6625cdd9e4259b7f0e3d7323d335fbde3a91fed482e19c",
+      "sha256": "7a416d46d512b64fae4157df7c20edc4655bbb95a9d68e52ebefff640e74bf6d",
       "source_markers": 22,
       "constructors_or_assertions": [
         "analyze_interactive_with_control",
@@ -5542,7 +5574,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/plan.rs",
-      "sha256": "63ce23262393ae79a335a9acde7490840e149682f737e214022b9b71402d2978",
+      "sha256": "7f2276839db2e083417f9d490bdf3dc262f38eaa8f5b8412f6feb8ec0dfeb82b",
       "source_markers": 12,
       "constructors_or_assertions": [
         "child_start_limit_accepts_exact_boundary_and_refuses_excess_before_probe",
@@ -5573,7 +5605,7 @@
     },
     {
       "path": "crates/opaal-runtime/src/session.rs",
-      "sha256": "695c2474a57e45db7dac15625dee5ed5954440cd94c234b6628cd8a7c0a0f164",
+      "sha256": "706b9a5435afee47b441c8d2acb125d105bcd7e6c27508e32dc27405695fc705",
       "source_markers": 32,
       "constructors_or_assertions": [
         "ambient_admits",
@@ -5660,7 +5692,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/callable_classification.rs",
-      "sha256": "ab5235de0823b76d03ac43f8c07d4a98a04fa1def8d0ee27aeca9d8a61bb79c0",
+      "sha256": "03fef12a06c6f2e4a10090d6ab294b1b44f3a423b57668007d3aba535aeac0a5",
       "source_markers": 15,
       "constructors_or_assertions": [
         "construct",
@@ -5674,7 +5706,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/cancellation.rs",
-      "sha256": "c148538b4113e310c5a67d7f1e18fe8adb09a43d80e46180a38e5ac1e38d88f5",
+      "sha256": "5cbee99463f140d6857567bd2f94fab5c64e4ecfb6f6517a9eb028270fe6ecef",
       "source_markers": 3,
       "constructors_or_assertions": [
         "f",
@@ -5703,7 +5735,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/closure.rs",
-      "sha256": "cc0a1a84e126e514498223956b325dced2d1e28bae7a8851157a65d9d4363706",
+      "sha256": "2fd099415c4add052b9f04a5a58dcb0a51b788545e3ddeba56fc3bd061e33125",
       "source_markers": 8,
       "constructors_or_assertions": [
         "built",
@@ -5809,7 +5841,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/data_conversion.rs",
-      "sha256": "2694102cee66f10ff33de3193aaf0eef31a6e31429a016c15688f7fb9e4828e4",
+      "sha256": "5242cc61c18f2b9b2b2475e6cb4a49060025277a60f01e0926890ddb861af1fb",
       "source_markers": 9,
       "constructors_or_assertions": [
         "checker_rejects_data_arity_types_generics_and_unknown_names",
@@ -5825,7 +5857,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/data_operation_contract.rs",
-      "sha256": "486688883925eb21e77e900bedc7eb27507a7119376405cfb7b7ff7bbf795aa2",
+      "sha256": "4741ff135d5c99d2e79bcb0dc5b0a47271978f74613519f997253f2d7a6ab5a9",
       "source_markers": 46,
       "constructors_or_assertions": [
         "aliases_reexports_and_generic_callbacks_share_descriptor_and_type_instantiation",
@@ -5885,6 +5917,23 @@
       "assertion": "crates/opaal-runtime/tests/data_operations.rs"
     },
     {
+      "path": "crates/opaal-runtime/tests/decimal_number.rs",
+      "sha256": "c73a85f301e99609b5eb8083e836d74edeb05d9309ee6ed9f0dcdd26c6027abe",
+      "source_markers": 10,
+      "constructors_or_assertions": [
+        "checked_decimal_input_has_the_same_reason_in_checker_and_runtime",
+        "fractional_positions_report_the_actual_operand",
+        "imported_inferred_numeric_values_keep_their_family",
+        "inferred_mutable_families_guide_compound_literals",
+        "raw",
+        "retained_any_binding_does_not_anchor_numeric_literals",
+        "standalone_word_spread_and_closure_keep_static_numeric_context"
+      ],
+      "role": "mixed-test-buffers",
+      "reason": "Numeric source fixtures exercise both admitted contextual construction and refused literal or family inputs.",
+      "assertion": "cargo test -p opaal-runtime --test decimal_number"
+    },
+    {
       "path": "crates/opaal-runtime/tests/docker_contract.rs",
       "sha256": "4c3720bbce8005fb9f4cf8eeb00a29531afc774e572628adc5c00f792054d03c",
       "source_markers": 6,
@@ -5925,7 +5974,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/evaluation.rs",
-      "sha256": "502630fd41c4e8aee7f8c3d95cb08eafffca0928e457a3d07661c0545fb2d10d",
+      "sha256": "d6dda860b3b243b1ef7d59c1b3dd7f13278715ca63a42c01bd01768c72d91ff2",
       "source_markers": 6,
       "constructors_or_assertions": [
         "compound_assignment_keeps_shadowing_and_stores_only_successful_results",
@@ -5950,7 +5999,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/format.rs",
-      "sha256": "6a60a7ff64a385ec2a75b3d12045d86b7a8bddb8bdab22120e64c26ecec16781",
+      "sha256": "2a4f7e560799afd20f8259d445b5debf837bd1312da92b4baa899c935775e292",
       "source_markers": 4,
       "constructors_or_assertions": [
         "both_directions_pass_upstream_failure_and_cancellation_through",
@@ -5962,7 +6011,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/functions.rs",
-      "sha256": "988f03574dd0d8e377b331ed5101c9fa993615f000331599c3d8819c4b4521c5",
+      "sha256": "2a957c3730708f769ee224efbb638e39c3f47c18a8bbccd94e2d9bc4e3ff1ad5",
       "source_markers": 11,
       "constructors_or_assertions": [
         "bump",
@@ -5977,7 +6026,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/indexed_list_replacement.rs",
-      "sha256": "96a0e84cef44746228c01005dc0d511741bfb4964abe453db0a385517f7e7557",
+      "sha256": "54f3804533be27fa75b211e7f51eb05eab2fc4e5b276c7eba350785708d61cb3",
       "source_markers": 4,
       "constructors_or_assertions": [
         "bounds_and_dynamic_failures_leave_the_original_list_unchanged",
@@ -5990,7 +6039,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/interactive_modules.rs",
-      "sha256": "017b168653320000cc5cf5ecffad8a5ba46797774b443f5ac446bbfc8c0b4d99",
+      "sha256": "7dff7036f22096b74ed66901f3ee36eff2942f9d228f96efc85d86f8149b6a62",
       "source_markers": 99,
       "constructors_or_assertions": [
         "a_declaration_cannot_publish_types_from_a_later_local_import",
@@ -6023,7 +6072,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/limits.rs",
-      "sha256": "da5272974f1a8e2c40de8c5b7508c687f6116ee69c7a83663f02685448c4db1f",
+      "sha256": "578ee532718b937c31b1c8e6ca936b94c0aff436031ca1170e50f4aa2da140f9",
       "source_markers": 2,
       "constructors_or_assertions": [
         "parse_source"
@@ -6034,7 +6083,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/list_literal_spread.rs",
-      "sha256": "197f7c043b2068bacc441d9181a32c498c55a3f4a4d164629d85bc18e017271c",
+      "sha256": "09dc884eb3bb1fe611c218c33efbe2bc65a62519bf3e4de7da4a0f3d06afdfb4",
       "source_markers": 6,
       "constructors_or_assertions": [
         "both_evaluation_paths_preserve_generic_expected_empty_and_declared_evidence",
@@ -6049,7 +6098,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/match_statement.rs",
-      "sha256": "2754c10873a4c1b8876992914ac2bcd60ab78125b9142a207147123d1390ec6a",
+      "sha256": "79cd65450f0e863a31ff29f0c1ff1412ca34f8accfb9b2aaa7f8c23131433f27",
       "source_markers": 3,
       "constructors_or_assertions": [
         "classify",
@@ -6061,11 +6110,11 @@
     },
     {
       "path": "crates/opaal-runtime/tests/numeric_dispatch.rs",
-      "sha256": "02d7bec70d1981e1b4645658d5cc83978c11fd4735e2d49abb6cb0c0f5eedbee",
-      "source_markers": 4,
+      "sha256": "81701768371e7612440aced76f8441002d839c402488e90eeab32be47774e634",
+      "source_markers": 5,
       "constructors_or_assertions": [
         "aliases_callbacks_length_and_argument_order_preserve_released_contracts",
-        "number_arithmetic_and_absolute_value_keep_the_concrete_family",
+        "number_arithmetic_and_absolute_value_return_number",
         "number_arithmetic_infers_the_result_for_each_operand_order"
       ],
       "role": "mixed-test-buffers",
@@ -6085,7 +6134,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/numeric_limits.rs",
-      "sha256": "ebbf61ba74f7355c4e952aa921a65307daae696fa0eace6ba5e6c2ced94c22e7",
+      "sha256": "3cd2f7f75bb5c71c6bc261365e6c769b5b3bb492169e1bc7d618546400dc3374",
       "source_markers": 1,
       "constructors_or_assertions": [
         "domain_errors_keep_source_and_stack_and_can_be_rethrown"
@@ -6096,7 +6145,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/numeric_observers.rs",
-      "sha256": "691dcaac638d7d8533ba29eb6c2be6a0601843c5e7ddf3de54859bf249fc2fa8",
+      "sha256": "2b5179a82f0e5c8958ad21bbccdf601d47d94d73fb9fe889928db14e6e720e9c",
       "source_markers": 11,
       "constructors_or_assertions": [
         "checker_help_and_catalog_share_exact_numeric_signatures_without_execution",
@@ -6108,7 +6157,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/numeric_operations.rs",
-      "sha256": "fab5a050d8248f210a51524f078b37602487134803203e3a6999662c11f57576",
+      "sha256": "c0893b61fa08ac5da204bb1bdfe7a53a60716f692f40ef197e14c42f95d7d8b9",
       "source_markers": 0,
       "constructors_or_assertions": [
         "finite_float_vectors_and_rounding_preserve_family_and_positive_zero",
@@ -6121,7 +6170,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_modules.rs",
-      "sha256": "efc56d692d8ef932d550cd1235409d503826faf489ee998b4b6cf4d94e98e408",
+      "sha256": "b54930d93e726d3b42afd0716dc5b64ecd82ce9c4ac26883b60a7fd5d5ce31aa",
       "source_markers": 144,
       "constructors_or_assertions": [
         "aliases_reexports_and_nominal_types_keep_one_identity_and_provenance",
@@ -6174,7 +6223,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_resources.rs",
-      "sha256": "1e469b937fd0dd88d90f0b5ac9065b56662cf508e16cc62c63c97b51eb21340d",
+      "sha256": "51143d68dccd5d25d6ab5f0f5323ca2d36453c5a39f98e8a865794d1df84b0fc",
       "source_markers": 83,
       "constructors_or_assertions": [
         "a_failed_dynamic_tuple_binding_never_runs_its_body_or_leaks_names",
@@ -6225,7 +6274,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/opaal_types.rs",
-      "sha256": "9ee185d15b3c78e6b5e804305d029d762aea28897dfce0eb444118795b5439b4",
+      "sha256": "c5d1d9ff50adfe23ca6c536e33ac1b451344c923c13346f5e54c15114042b1a8",
       "source_markers": 12,
       "constructors_or_assertions": [
         "accept",
@@ -6277,7 +6326,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/predictable_language.rs",
-      "sha256": "bc9a1e4ba510226fcaca6e0154df285c75b14cf3d6c107fa8d68353cce1f2170",
+      "sha256": "33396e66619b6c454a4572745a5b90a305f8844ea75e41b1b48b23ba37254248",
       "source_markers": 49,
       "constructors_or_assertions": [
         "bound",
@@ -6351,8 +6400,8 @@
     },
     {
       "path": "crates/opaal-runtime/tests/project_contract.rs",
-      "sha256": "74c1b50b5fc29d6d38ecd289191cdb7a93b0b4cdea10500639bb413ae7fcdcdb",
-      "source_markers": 35,
+      "sha256": "9d39f90772320e0cff3351bd72dfd373e4d63ef94d33795deba79b7b0282db03",
+      "source_markers": 37,
       "constructors_or_assertions": [
         "all_project_origins_are_shared_by_singles_groups_and_missing_project_refusals",
         "controlled_project_analysis_shares_cli_modules_and_honors_cancellation",
@@ -6360,6 +6409,7 @@
         "entropy_effect_and_selected_environment_grant_use_only_evaluation_scope",
         "explicit_project_task_and_documents_bind_without_execution",
         "load",
+        "number_task_inputs_keep_the_exact_supplied_text_and_decimal_family",
         "operational_standard_signatures_expose_nominal_values_and_project_identities",
         "project_identities_require_explicit_imports_and_context_paths_remain_project_bound",
         "project_loading_rejects_unknown_bare_command_heads",
@@ -6479,7 +6529,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/record_shorthand.rs",
-      "sha256": "d556b8dc6f3d1952c1b5a88a6b91b8b005123030f9bf016af1b677c6c26b38fc",
+      "sha256": "2bd059b40d5f35230ef8400ba751fb95781120721783c2b6a97b241698b8a47d",
       "source_markers": 3,
       "constructors_or_assertions": [
         "construction_and_all_existing_pattern_contexts_share_expanded_semantics"
@@ -6490,7 +6540,7 @@
     },
     {
       "path": "crates/opaal-runtime/tests/runtime_errors.rs",
-      "sha256": "80e3b595a36cd750884abe74f5798dd8539c97723684279c502e2af11c8b103a",
+      "sha256": "b002d5ef4d71ffc4a61907ea986fa899428e45fb96a44dd332b1c14e33b8ad72",
       "source_markers": 19,
       "constructors_or_assertions": [
         "boom",
@@ -6681,6 +6731,24 @@
       "assertion": "crates/opaal-runtime/tests/structured.rs"
     },
     {
+      "path": "crates/opaal-runtime/tests/support/decimal_oracle.py",
+      "sha256": "2d71b5e480657751e99ef44aa584e2f783f643d1373af28720df8bf0a9fc526b",
+      "source_markers": 8,
+      "constructors_or_assertions": [
+        "arithmetic",
+        "float_bits",
+        "float_vectors",
+        "main",
+        "number",
+        "rounded",
+        "scalar_math",
+        "vector"
+      ],
+      "role": "source-infrastructure",
+      "reason": "Independent exact rational arithmetic generates the checked numeric oracle, rather than OPAAL source snippets.",
+      "assertion": "cargo test -p opaal-runtime --lib decimal"
+    },
+    {
       "path": "crates/opaal-runtime/tests/support/docker.rs",
       "sha256": "e39c7cc0d8cf87a53edfc94ac9f48a0b6e5fd7b803e9c95aa5e42c77a5a1a273",
       "source_markers": 0,
@@ -6696,8 +6764,8 @@
     },
     {
       "path": "crates/opaal-runtime/tests/support/numeric.rs",
-      "sha256": "4fac142461ed9dbe0812d722ede0cf61d82b00606e4b3c14e542a6461bee7e50",
-      "source_markers": 5,
+      "sha256": "2263e4098f8f0fdf62e6f6c5ff67e931b77b7055249dde2c830b73664d934c54",
+      "source_markers": 6,
       "constructors_or_assertions": [
         "load",
         "session_run",
@@ -7189,13 +7257,13 @@
     },
     {
       "path": "examples/repository-check/comparison.py",
-      "sha256": "df71d9006870f25d513e5cb36ec4959891cd5086928f242916bdf25184af7739",
+      "sha256": "9e0567059963506791d5ba61504aa18a332a57fa288875291ecf582e534d723c",
       "source_markers": 12,
       "constructors_or_assertions": [
         "acquire",
         "checked",
         "decode",
-        "integer",
+        "integral",
         "live",
         "main",
         "number",
@@ -7259,7 +7327,7 @@
     },
     {
       "path": "fuzz/fuzz_targets/numeric_operations_limits.rs",
-      "sha256": "c1732a86d530ade425055b7d5c8036fb7bb1066139ab371ec55482ed0e0b48bd",
+      "sha256": "92b1099023d62d2a89d5762d91a95aff4467f4fe937d4ad5b997a8249115f6c3",
       "source_markers": 3,
       "constructors_or_assertions": [
         "canonicalize",
@@ -7457,13 +7525,13 @@
     },
     {
       "path": "tests/golden/controlled-external-tools/reference/comparison.py",
-      "sha256": "df71d9006870f25d513e5cb36ec4959891cd5086928f242916bdf25184af7739",
+      "sha256": "9e0567059963506791d5ba61504aa18a332a57fa288875291ecf582e534d723c",
       "source_markers": 12,
       "constructors_or_assertions": [
         "acquire",
         "checked",
         "decode",
-        "integer",
+        "integral",
         "live",
         "main",
         "number",
@@ -7829,6 +7897,41 @@
         "expander"
       ],
       "sha256": "557e5aba2546b9b61bb8b1e53b87fadd91c14ebdc343993696b1e09a685ebb39"
+    },
+    {
+      "path": "fuzz/seeds/numeric_operations_limits/decimal-add-extremes",
+      "targets": [
+        "numeric_operations_limits"
+      ],
+      "sha256": "f8fa8b47b6df74e193d6d5a3670aa230d5fe53d42a683adb41c883f63604c2e6"
+    },
+    {
+      "path": "fuzz/seeds/numeric_operations_limits/decimal-clamp",
+      "targets": [
+        "numeric_operations_limits"
+      ],
+      "sha256": "76540a444a81018786259191a92c93a503df9b0a1fcb7fff94395b0fa2c840d5"
+    },
+    {
+      "path": "fuzz/seeds/numeric_operations_limits/decimal-floor-remainder-extremes",
+      "targets": [
+        "numeric_operations_limits"
+      ],
+      "sha256": "3ff4b3c92ba7af3b5dd1417c51cbf9c7778b5bc1cca793b81af1c17ae2073561"
+    },
+    {
+      "path": "fuzz/seeds/numeric_operations_limits/decimal-round-large",
+      "targets": [
+        "numeric_operations_limits"
+      ],
+      "sha256": "8a65683a1c8cb66d8eea3ab920d31acdb3a7446ca63242bfdb3593f574baddd3"
+    },
+    {
+      "path": "fuzz/seeds/numeric_operations_limits/decimal-sqrt-tiny",
+      "targets": [
+        "numeric_operations_limits"
+      ],
+      "sha256": "fe75d0732d22ff6e3659cd06bca0c2e32bc652253184b173b59d6b30f67e27cd"
     },
     {
       "path": "fuzz/seeds/numeric_operations_limits/vector-0-0",
@@ -9123,21 +9226,21 @@
       "targets": [
         "parser"
       ],
-      "sha256": "c29f270bcc74dec76e52743c218440713f9364fab795f56a790f681b0f8167b0"
+      "sha256": "f80a78651add091aab00fe691589904fab91f83aee09b1193b5de1face448d59"
     },
     {
       "path": "tests/golden/source-formatting/explicit-member-imports/alternate.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "5aa9bae25218e7b01b84fbffcb165751350c85a408508e1c642885cc6b8e95de"
+      "sha256": "d7ab94ca61dc079aa91faea097976055f5aaefed0868ff6fb8a5c42d55e33903"
     },
     {
       "path": "tests/golden/source-formatting/explicit-member-imports/before.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "ef75746f6113de7b262d15be3b4be745eb590fb947ba9124d49402dd65df620e"
+      "sha256": "5fb86dc10a52075c8755162e6675e7b2c61368685ce7b564eb9d23d214e25f6e"
     },
     {
       "path": "tests/golden/source-formatting/explicit-member-imports/canonical.opaal",
@@ -9200,7 +9303,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "4c69479c52207912476354b85a585b490fbb93d3ccfc20332ac970cc346123bd"
+      "sha256": "9a49d50d692d140df2775ae17b4916c97b03b2865365ea3cc05947b3b5bdaf60"
     },
     {
       "path": "tests/golden/source-formatting/explicit-member-imports/noncanonical.opaal",
@@ -9249,7 +9352,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "34ab84820e19e88d77ce912f94eefd63c7000d87c185af37a4e1b72ecf80e06b"
+      "sha256": "53ec705dff4533320099d0114eeaf7c981a0b4035f9e7edf07c3d12923205bcf"
     },
     {
       "path": "tests/golden/source-formatting/function-comments.opaal",
@@ -9333,7 +9436,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "7462da816012baaa6d4745ecef4a9d69f880f13d701e5b534fe8f024f5763ba7"
+      "sha256": "aee052e11875a9bfe9d08d7d4f9a8c477fc6ba195a69d1e7264170735a398a39"
     },
     {
       "path": "tests/golden/source-formatting/grouped-export-prefixes/no-match.opaal",
@@ -9438,7 +9541,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "936a37983c04fe83c440838d6b1892ca679214b6cf46c96f84c08a93d003565f"
+      "sha256": "c92f7d1f9483ee89519425b2cf0dc8222ee185a5dedb78fa2a073cd519c43ec2"
     },
     {
       "path": "tests/golden/source-formatting/if-expressions/wrong-condition.opaal",
@@ -9466,7 +9569,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "60b58e8e9d99141199f3fe970606afbedb3190ce5979648efbbd44860caa66a7"
+      "sha256": "1312f56737fc01c00e0a75e6b295e64f20b721d1df020d8dc97c64389d6c81aa"
     },
     {
       "path": "tests/golden/source-formatting/indexed-iteration/indexed-and-paired.opaal",
@@ -9676,7 +9779,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "2823aca0d11c61e265e44b8fef910529b633f24633c173ca1e7d03a3da6375c7"
+      "sha256": "5da37468b1be201146d975839f44dd2018553d5926017439f234ca048fb99bfa"
     },
     {
       "path": "tests/golden/source-formatting/inline-module-exports/incomplete.opaal",
@@ -9711,14 +9814,14 @@
       "targets": [
         "parser"
       ],
-      "sha256": "81c829a18bbd1e54edc0cb77440de4fe9034c1bcf399eb954c9be227e0ca1037"
+      "sha256": "e5f3d559721ac37c93c3969fd7abb83ab5a9b98786b07e467ac27ad6e9c4d469"
     },
     {
       "path": "tests/golden/source-formatting/inline-module-exports/policy.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "97e497d834812d765dc7dd474551e5cc14f37e97e4b9c559b18585c3944313e7"
+      "sha256": "f7213975acc7e4031abacb9de62c9e78d49386ec61f15a46c3f50759aa1bac8f"
     },
     {
       "path": "tests/golden/source-formatting/inline-module-exports/private.opaal",
@@ -9963,14 +10066,14 @@
       "targets": [
         "parser"
       ],
-      "sha256": "0a933109b6d7a4605ef20ddec51c03e71af0d9915f3ed32230c22c7d79c974cb"
+      "sha256": "863851ee4e34aaa2dcf227a8567a30afc647b08aad1539b19fb349702daafccc"
     },
     {
       "path": "tests/golden/source-formatting/list-literal-spread/project-tasks.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "4948c0c0ef6e5fddd3c71557f72c7168e6d75295caecc131712e65fc8fb41e47"
+      "sha256": "08c7d039c97a12e65c68343a8f4025cf7cb9fba54a6ad957132ea56388905d37"
     },
     {
       "path": "tests/golden/source-formatting/list-map/explicit.opaal",
@@ -9984,7 +10087,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "02ee22fabf2d0084c739e3b22975a6180b8f55cf515fe8d01e234af370f8b1fe"
+      "sha256": "49a6bec68703f2521cc87b0080fc2f001a6a58888237973198eb8496fbdd32ab"
     },
     {
       "path": "tests/golden/source-formatting/list-map/incompatible-consumer.opaal",
@@ -10026,7 +10129,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "7312f00eb0bf470014c67bb21f5ab5b6239b05ab6dd3d1fec658180b4b9b405f"
+      "sha256": "bfe6a9c2db105bb4a4affa017ca7848f8aa060b1237adf9e5c40f57137616bda"
     },
     {
       "path": "tests/golden/source-formatting/list-map/result-conflict.opaal",
@@ -10089,7 +10192,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "9117365e716e75a607d830a80b0d6b64d88842364fc0be13b1caa3639bb2d268"
+      "sha256": "b028e0c4b3f1398eeabf2e2770bf3dfbccdf6d71358bc14406f4082266d8baa7"
     },
     {
       "path": "tests/golden/source-formatting/list-string-slicing/incomplete.opaal",
@@ -10250,14 +10353,28 @@
       "targets": [
         "parser"
       ],
-      "sha256": "035843a07e31091bda1c635b374cfb862b3946ead906f586983ca8cbb98bc6a9"
+      "sha256": "837361929d448a1183b83004a703f3f7f450011d7dd5ddbab635430d55d170bb"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/annotation.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "547726b75e984e76fa8ebfc5df9acd716693a4cfbe5ec8cdbe883910c1217a3f"
+      "sha256": "bfac044eacc78ae6bebec36e4d78c222fe21679c023548379c57f2b28654d07d"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/arithmetic.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "431109e18ebe8de248a7a46176d6583af1e5a4f09f98a63e74db1221c8e17c43"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/bad-binding.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "149ceddfbb82e2a9cec89495a03eae8fd6f3d15c927dddf8214c5b523b9c0614"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/bad-dynamic.opaal",
@@ -10278,7 +10395,21 @@
       "targets": [
         "parser"
       ],
-      "sha256": "be01b9e11f609e65ad8ea0e4ee0c4c96b1c668777ccffd2f64c3ae5039391111"
+      "sha256": "412bbde32d0e676482240f16e49504e1009ddc7b78add4103dcc5588e3d46deb"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/decimal-raw-input.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "236ca3976cdcd272c19a6284a3662c1466961238622a385ade7f01d3c23cb15e"
+    },
+    {
+      "path": "tests/golden/source-formatting/number-annotations/decimal-task.opaal",
+      "targets": [
+        "parser"
+      ],
+      "sha256": "4feb51e7b1fe712b4c25c9ecfc9aefae4ff671bfb36e94c6a38bff9de9a54501"
     },
     {
       "path": "tests/golden/source-formatting/number-annotations/project-tasks.opaal",
@@ -10306,7 +10437,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "f5591232a375f837bb4dffc0ee89927e70b2d8282d56074c3854c054f03fe7b6"
+      "sha256": "1cce70f75319f9baf0c9e5429036c905b9c9d24407b13587819be4871dd0a0ad"
     },
     {
       "path": "tests/golden/source-formatting/project/legacy-tasks.opaal",
@@ -10327,7 +10458,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "306be97ef1ae0dde2a9b91fe0573427868861e506a23cbce08853df7b6eac253"
+      "sha256": "39761afd800b50eb1635ddde8508be782a4c120998dc3554b2bef98f6776c2bf"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/alternate.opaal",
@@ -10341,14 +10472,14 @@
       "targets": [
         "parser"
       ],
-      "sha256": "ab38bb65c10b70e10938476f18f3418a8d71b6a6f4b6c2b9eded43ce147aabaa"
+      "sha256": "7bd28563a9803c8355e6ab0dd3b603261148cea3097c99ed8678c5c4f883291b"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/canonical.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "91031736279ba2af990a3b6802cd9d334965aabd4588ffe697b17423793d60b5"
+      "sha256": "2eb06dafae78565cb280f6590abc55fd80ac62e58a8702ac0adc7a037c662c4c"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/duplicate.opaal",
@@ -10418,7 +10549,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "bdf173a8ea03118e0ab9a516a1c90c57341e9dadbc9bc64a995c65af50885b4d"
+      "sha256": "0584e6723041554a1734fe5c897be1899133354ba2b16b89b4fe04d3682fabd0"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/patterns.opaal",
@@ -10439,21 +10570,21 @@
       "targets": [
         "parser"
       ],
-      "sha256": "86ea1be2a2c4215df58d686fc2fc4e7b79e5f2e2c5b8a59bb7c5b76943ebfb47"
+      "sha256": "b72d594936a935c2de118b113f5740871634b4b91980a82012f0032d1301fab7"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/project-tasks.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "bbeddbf5c20c1b60e89da3796d8c1ac1c859ff69b479edc14748e9fd55eeaa0f"
+      "sha256": "df2bb7f72b809e4c01c9ce6c045a3af51d51c044343c5cad1b802e64e053a26f"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/qualified.opaal",
       "targets": [
         "parser"
       ],
-      "sha256": "a0bc01bb2909af4492ba04fb02d82e075cac84ab3a73f2edd8201fee83eb5032"
+      "sha256": "99352bc68ad384143280e5bcdf35ddce4e7d8b2150f25eceff2abc812773b9cd"
     },
     {
       "path": "tests/golden/source-formatting/record-shorthand/unknown.opaal",
@@ -10502,7 +10633,7 @@
       "targets": [
         "parser"
       ],
-      "sha256": "b181fb88635ac3c7c40134311278d3fb0f8516eda7bf9a954d0baf22acad8a4d"
+      "sha256": "e6845e4d920f97379e53a44ef93d2bfe089fa31fff9edc920d51864589207c24"
     },
     {
       "path": "tests/golden/source-formatting/typed-tuples/wrong-result.opaal",
@@ -11323,7 +11454,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "dd5f8a924a052fba973697b17548bc66cd30280743ee505b01b824ab9714b8d6"
+      "sha256": "ca1c01146cf7ae89ade83f431bde51dbe2fc15ea2a1e6638b16871655fccf120"
     },
     {
       "path": "tests/opaal-foundation/language/types/complete/destructured-exports.opaal",
@@ -11345,7 +11476,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "ea0f91a730ad772da45c373a2044412580974940db4f822698412eced9ae3d5e"
+      "sha256": "1f33462e72c49e3508530c8bdd09f9bd912909c23367736608d0aac0f76445b6"
     },
     {
       "path": "tests/opaal-foundation/language/types/complete/expected-generic-results.opaal",
@@ -11367,7 +11498,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "7f478c90c6d5fd024eef73ceb057d28df6dc3570f05905d986ca57c5a7b31385"
+      "sha256": "059f4461c2677b9ba642470e3f48987e2235650ad9d622a8c9754f20a435e7c1"
     },
     {
       "path": "tests/opaal-foundation/language/types/complete/heterogeneous-list-patterns.opaal",
@@ -11400,7 +11531,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "35004c149f9f561fab05eb2d5e5bc768070043bc57aa6022dd73effedeed1215"
+      "sha256": "253b05914b0facc8429056b555a27162d4ade88bd243a75adc0c6335e69c389c"
     },
     {
       "path": "tests/opaal-foundation/language/types/complete/support/bindings.opaal",
@@ -11466,7 +11597,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "4c2f33278af9d9c39e298d714720d490c230e186d8fca945a396f83b7eb4880b"
+      "sha256": "7c3c602c81a94847440edf2f19686a866071a7834d6136d4399fbd101d6db709"
     },
     {
       "path": "tests/opaal-foundation/language/types/invalid/ambiguous-generic.opaal",
@@ -11565,7 +11696,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "fd39cbb78219249d6858a80ad641fa54c115675684724c6b4b6fb1546e1ccd53"
+      "sha256": "537b8095037b20a7ecb9a858016e5377daadc3481db0cd20c7f1ab43c2620b85"
     },
     {
       "path": "tests/opaal-foundation/language/types/invalid/destructured-homogeneous-rest-assignment.opaal",
@@ -11576,7 +11707,7 @@
         "resources",
         "secret_sinks"
       ],
-      "sha256": "bed8f293b893c904724e4b3cdc9e118aa6ce81976bdd6c9c2f6ae0e0736890a4"
+      "sha256": "e5dced696201f08a3be73ec5c31d54367547922781acf13b96dd9f2158bb2e1a"
     },
     {
       "path": "tests/opaal-foundation/language/types/invalid/destructuring-mismatch.opaal",

@@ -6,6 +6,6 @@ def selected(full: Bool) -> Any
     return 2.5
 }
 
-if 5 / selected(true) != 2 || 5 / selected(false) != 2.0 {
+if 5 / selected(true) != 2.5 || 5 / selected(false) != 2.0 {
     throw "unexpected division"
 }

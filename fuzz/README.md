@@ -10,8 +10,9 @@ The separate unpublished `opaal-fuzz` package owns ten targets:
 - `data_operations_limits` generates pure String/list/record/JSON calls with
   small caller budgets and cancellation, comparing completed values against
   generous runs;
-- `numeric_operations_limits` checks finite bit patterns, complete numeric
-  tuples, homogeneous dispatch and scalar work/cancellation limits; and
+- `numeric_operations_limits` checks finite bit patterns, decimal
+  parsing and canonical display, decimal arithmetic, complete numeric tuples,
+  homogeneous dispatch and scalar work/cancellation limits; and
 - `random_limits` checks interval/lattice/byte results, candidate and byte/work
   admission, full-fill uncertainty, cancellation, closed v3 artifact readers,
   and native BIND/FILL/ACK records with unexpected ancillary descriptors; and

@@ -226,30 +226,30 @@ fn scalar_admission_charges_call_and_candidates_before_domain_evaluation() {
     let types = Arc::new(program.runtime_binding_types());
     let float = |value| Value::Float(FiniteFloat::new(value).unwrap());
     for (name, arguments, expected, steps) in [
-        ("abs", vec![Value::Int(-1)], Some(Value::Int(1)), 3),
+        ("abs", vec![Value::Int(-1)], Some(Value::Int(1)), 4),
         (
             "min",
             vec![Value::Int(1), Value::Int(2)],
             Some(Value::Int(1)),
-            3,
+            4,
         ),
         (
             "max",
             vec![Value::Int(1), Value::Int(2)],
             Some(Value::Int(2)),
-            3,
+            4,
         ),
         (
             "clamp",
             vec![Value::Int(3), Value::Int(0), Value::Int(2)],
             Some(Value::Int(2)),
-            3,
+            4,
         ),
-        ("floor", vec![float(-0.5)], Some(float(-1.0)), 2),
-        ("ceil", vec![float(-0.5)], Some(float(0.0)), 2),
-        ("round", vec![float(-0.5)], Some(float(-1.0)), 2),
-        ("sqrt", vec![float(4.0)], Some(float(2.0)), 2),
-        ("sqrt", vec![float(-1.0)], None, 2),
+        ("floor", vec![float(-0.5)], Some(float(-1.0)), 3),
+        ("ceil", vec![float(-0.5)], Some(float(0.0)), 3),
+        ("round", vec![float(-0.5)], Some(float(-1.0)), 3),
+        ("sqrt", vec![float(4.0)], Some(float(2.0)), 3),
+        ("sqrt", vec![float(-1.0)], None, 3),
     ] {
         let operation = types
             .qualified_operation(source.id(), &["math", name])

@@ -421,7 +421,7 @@ fn collection_and_call_depth_limits_refuse_the_first_excess() {
         "",
         "type Pair = { left: Int, right: Int }\n",
         "enum Choice { Some(Int, Int), None }\n",
-        "let values = [1, 2, 3]\n",
+        "let values: List[Int] = [1, 2, 3]\n",
         "let [first, ...rest] = values\n",
         "let record = { left: first, right: rest[0] }\n",
         "let pair = Pair { left: record.left, right: record.right }\n",
@@ -545,9 +545,9 @@ fn cancellation_wins_at_each_polled_schedule_without_becoming_a_budget_error() {
 #[test]
 fn new_loop_headers_charge_entries_and_poll_even_with_an_empty_body() {
     for (header, budget, completes) in [
-        ("for item in 0..10 {}", 4, true),
-        ("for i, item in 0..10 {}", 13, false),
-        ("for i, item in 0..10 {}", 14, true),
+        ("for item in 0..10 {}", 6, true),
+        ("for i, item in 0..10 {}", 15, false),
+        ("for i, item in 0..10 {}", 16, true),
         ("for (_, _) in rows {}", 8, false),
         ("for (_, _) in rows {}", 9, true),
     ] {
@@ -588,17 +588,20 @@ fn new_loop_headers_charge_entries_and_poll_even_with_an_empty_body() {
         }
     }
 
-    let source = SourceFile::new(
-        SourceId::new(41),
-        "cancel.opaal",
-        "for i, item in 0..10000 {}",
-    );
+    let source = SourceFile::new(SourceId::new(41), "cancel.opaal", "for i, item in input {}");
     let ParseOutcome::Complete(script) = parse_opaal(&source) else {
         panic!("indexed range must parse");
     };
     let polls = Arc::new(AtomicUsize::new(0));
     let cancel = CancellationToken::from_fn(move || polls.fetch_add(1, Ordering::Relaxed) >= 16);
     let mut scope = ScopeStack::new();
+    scope
+        .declare(
+            "input",
+            BindingMutability::Immutable,
+            &Value::from(opaal_runtime::Range::new(0, 10000, false)),
+        )
+        .unwrap();
     let result = evaluate_in_environment(
         &script,
         &source,
@@ -607,7 +610,7 @@ fn new_loop_headers_charge_entries_and_poll_even_with_an_empty_body() {
         &EvalLimits::new(cancel, ResourceBudget::steps(10_000)),
     );
     assert!(
-        matches!(result, Ok(Completion::Cancelled(ref cancelled)) if source.slice(cancelled.span()).unwrap() == "0..10000"),
+        matches!(result, Ok(Completion::Cancelled(ref cancelled)) if source.slice(cancelled.span()).unwrap() == "input"),
         "{result:?}"
     );
     assert!(scope.get("i").is_none());
@@ -989,8 +992,8 @@ fn value_match_meters_attempts_and_skips_unselected_operands() {
     );
     assert_eq!(
         minimum_steps(&selected),
-        minimum + 4,
-        "two operators and their two added operands"
+        minimum + 6,
+        "two operators, two added operands, and two decimal work charges"
     );
 }
 
@@ -1285,7 +1288,7 @@ fn member_selectors_charge_exact_analysis_and_retained_binding_boundaries() {
 
 #[test]
 fn record_shorthand_analysis_charges_fields_references_and_bindings_exactly() {
-    let source = "type Item = {value: Int}\nlet value = 7\nlet item = Item {value}\ndef pick(Item {value}: Item) -> Int { return value }\nlet fields = {value, result: pick(item)}\n";
+    let source = "type Item = {value: Int}\nlet value: Int = 7\nlet item = Item {value}\ndef pick(Item {value}: Item) -> Int { return value }\nlet fields = {value, result: pick(item)}\n";
     let sources = resource_sources(source);
     let report = loader(&sources).analyze_with_limits(
         Path::new("/project/main.opaal"),

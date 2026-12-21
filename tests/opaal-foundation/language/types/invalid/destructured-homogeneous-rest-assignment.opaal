@@ -3,5 +3,5 @@ def dynamic(value)
     return value
 }
 
-mut [number, ...rest] = [1, 2]
+mut [number, ...rest]: List[Int] = [1, 2]
 rest = dynamic(["wrong"])

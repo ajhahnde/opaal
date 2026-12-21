@@ -7,25 +7,28 @@ use support::{float, session_run, value};
 #[test]
 fn homogeneous_int_edges_bounds_and_checked_abs() {
     for (source, expected) in [
-        ("math::abs(-9223372036854775807)", i64::MAX),
+        ("math::abs(@int(-9223372036854775807))", i64::MAX),
         (
-            "math::min((-9223372036854775807 - 1), 9223372036854775807)",
+            "math::min(@int(-9223372036854775807 - 1), 9223372036854775807)",
             i64::MIN,
         ),
         (
-            "math::max((-9223372036854775807 - 1), 9223372036854775807)",
+            "math::max(@int(-9223372036854775807 - 1), 9223372036854775807)",
             i64::MAX,
         ),
-        ("math::min(3, 3)", 3),
-        ("math::max(3, 3)", 3),
-        ("math::clamp(0, -2, 2)", 0),
-        ("math::clamp(-3, -2, 2)", -2),
-        ("math::clamp(3, -2, 2)", 2),
-        ("math::clamp(3, 2, 2)", 2),
-        ("math::clamp(2, -2, 2)", 2),
-        ("math::clamp(-2, -2, 2)", -2),
+        ("math::min(@int(3), 3)", 3),
+        ("math::max(@int(3), 3)", 3),
+        ("math::clamp(@int(0), -2, 2)", 0),
+        ("math::clamp(@int(-3), -2, 2)", -2),
+        ("math::clamp(@int(3), -2, 2)", 2),
+        ("math::clamp(@int(3), 2, 2)", 2),
+        ("math::clamp(@int(2), -2, 2)", 2),
+        ("math::clamp(@int(-2), -2, 2)", -2),
     ] {
-        assert_eq!(value(source), Value::Int(expected), "{source}");
+        assert!(
+            matches!(value(source), Value::Int(actual) if actual == expected),
+            "{source}"
+        );
     }
     assert!(
         session_run("math::abs(input)", Value::Int(i64::MIN))
@@ -38,24 +41,30 @@ fn homogeneous_int_edges_bounds_and_checked_abs() {
 #[test]
 fn finite_float_vectors_and_rounding_preserve_family_and_positive_zero() {
     for (source, expected) in [
-        ("math::abs(-2.5)", 2.5_f64),
-        ("math::min(2.5, 3.5)", 2.5),
-        ("math::max(2.5, 3.5)", 3.5),
-        ("math::min(2.5, 2.5)", 2.5),
-        ("math::max(2.5, 2.5)", 2.5),
-        ("math::clamp(2.5, 1.0, 2.0)", 2.0),
-        ("math::clamp(-2.5, 1.0, 2.0)", 1.0),
-        ("math::clamp(2.5, 2.0, 2.0)", 2.0),
-        ("math::floor(-2.1)", -3.0),
-        ("math::ceil(-2.7)", -2.0),
-        ("math::round(0.5)", 1.0),
-        ("math::round(-0.5)", -1.0),
-        ("math::round(2.5)", 3.0),
-        ("math::round(-2.5)", -3.0),
-        ("math::round(-0.1)", 0.0),
-        ("math::ceil(-0.1)", 0.0),
-        ("math::sqrt(-0.0)", 0.0),
-        ("math::abs(-0.0)", 0.0),
+        ("math::abs(@float(-2.5))", 2.5_f64),
+        ("math::min(@float(2.5), 3.5)", 2.5),
+        ("math::max(@float(2.5), 3.5)", 3.5),
+        ("math::min(@float(2.5), 2.5)", 2.5),
+        ("math::max(@float(2.5), 2.5)", 2.5),
+        ("math::clamp(@float(2.5), 1.0, 2.0)", 2.0),
+        ("math::clamp(@float(-2.5), 1.0, 2.0)", 1.0),
+        ("math::clamp(@float(2.5), 2.0, 2.0)", 2.0),
+        ("math::floor(@float(-2.1))", -3.0),
+        ("math::ceil(@float(-2.7))", -2.0),
+        ("math::round(@float(0.5))", 1.0),
+        ("math::round(@float(-0.5))", -1.0),
+        ("math::round(@float(2.5))", 3.0),
+        ("math::round(@float(-2.5))", -3.0),
+        ("math::round(@float(-0.1))", 0.0),
+        ("math::ceil(@float(-0.1))", 0.0),
+        (
+            "let negative_zero: Float = -0.0\nmath::sqrt(negative_zero)",
+            0.0,
+        ),
+        (
+            "let negative_zero: Float = -0.0\nmath::abs(negative_zero)",
+            0.0,
+        ),
     ] {
         let Value::Float(actual) = value(source) else {
             panic!("Float expected")
@@ -98,9 +107,9 @@ fn square_root_matches_exact_binary64_vectors_and_rejects_negative_domain() {
         assert_eq!(actual.get().to_bits(), bits, "input {input}");
     }
     for source in [
-        "math::sqrt(-1.0)",
-        "math::clamp(1, 2, 0)",
-        "math::clamp(1.0, 2.0, 0.0)",
+        "math::sqrt(@float(-1.0))",
+        "math::clamp(@int(1), 2, 0)",
+        "math::clamp(@float(1.0), 2.0, 0.0)",
     ] {
         assert_eq!(
             value(&format!("try {{ {source} }} catch error {{ 7 }}")),

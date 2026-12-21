@@ -269,6 +269,33 @@
       "code": 1,
       "stdout": "{\"comments\":[{\"code\":2086.0,\"level\":\"info\"}]}",
       "manifest": "[repository]\nlicense = \"MIT\"\nprivate = false\n",
+      "outcome": "report",
+      "report": "{\"findings\":1,\"manifest_ok\":true,\"passed\":false}"
+    },
+    {
+      "name": "code-exponent",
+      "saved": "{\"code\":1,\"findings\":{\"comments\":[{\"code\":2.086e3,\"level\":\"info\"}]},\"manifest\":{\"repository\":{\"license\":\"MIT\",\"private\":false}}}",
+      "code": 1,
+      "stdout": "{\"comments\":[{\"code\":2.086e3,\"level\":\"info\"}]}",
+      "manifest": "[repository]\nlicense = \"MIT\"\nprivate = false\n",
+      "outcome": "report",
+      "report": "{\"findings\":1,\"manifest_ok\":true,\"passed\":false}"
+    },
+    {
+      "name": "code-fractional",
+      "saved": "{\"code\":1,\"findings\":{\"comments\":[{\"code\":2086.5,\"level\":\"info\"}]},\"manifest\":{\"repository\":{\"license\":\"MIT\",\"private\":false}}}",
+      "code": 1,
+      "stdout": "{\"comments\":[{\"code\":2086.5,\"level\":\"info\"}]}",
+      "manifest": "[repository]\nlicense = \"MIT\"\nprivate = false\n",
+      "outcome": "policy",
+      "report": ""
+    },
+    {
+      "name": "code-int-overflow",
+      "saved": "{\"code\":1,\"findings\":{\"comments\":[{\"code\":9223372036854775808,\"level\":\"info\"}]},\"manifest\":{\"repository\":{\"license\":\"MIT\",\"private\":false}}}",
+      "code": 1,
+      "stdout": "{\"comments\":[{\"code\":9223372036854775808,\"level\":\"info\"}]}",
+      "manifest": "[repository]\nlicense = \"MIT\"\nprivate = false\n",
       "outcome": "policy",
       "report": ""
     },
@@ -521,6 +548,12 @@
     {
       "name": "saved-code-float",
       "saved": "{\"code\":0.0,\"findings\":{\"comments\":[]},\"manifest\":{\"repository\":{\"license\":\"MIT\",\"private\":false}}}",
+      "outcome": "report",
+      "report": "{\"findings\":0,\"manifest_ok\":true,\"passed\":true}"
+    },
+    {
+      "name": "saved-code-fractional",
+      "saved": "{\"code\":0.5,\"findings\":{\"comments\":[]},\"manifest\":{\"repository\":{\"license\":\"MIT\",\"private\":false}}}",
       "outcome": "saved",
       "report": ""
     },

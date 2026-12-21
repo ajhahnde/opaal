@@ -1,7 +1,7 @@
 import std::math
 import std::math::{abs as magnitude_of}
-let left = math::abs(-7)
-let right = magnitude_of(-7)
+let left = math::abs(@int(-7))
+let right = magnitude_of(@int(-7))
 export {test_value}
 def test_value() -> Bool
 {

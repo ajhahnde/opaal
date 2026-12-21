@@ -7,11 +7,16 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
+use opaal_syntax::BinaryOperator;
+
+use crate::decimal::{IntegralRounding, Kernel, KernelError};
 use crate::eval::{FrameCallee, RuntimeError};
+use crate::intrinsic::ExpressionIntrinsic;
 use crate::module::{ModuleId, ModuleOrigin, NominalTypeId, ValueType, substitute_type};
 use crate::seam::DownstreamCallMetadata;
 use crate::stream::{
@@ -132,7 +137,7 @@ impl CallbackShape {
             .chain(std::iter::once((&relation.result, &self.result)))
         {
             let established = substitute_type(expected, substitutions);
-            let numeric_relation = (established.contains_number() || actual.contains_number())
+            let numeric_relation = (established.contains_numeric() || actual.contains_numeric())
                 && !crate::module::has_unbound_type_parameters(expected, substitutions);
             if !numeric_relation
                 && !self.contains_own_generic(actual)
@@ -187,7 +192,7 @@ impl CallbackShape {
         let mut own_types = std::collections::BTreeMap::new();
         for (parameter, supplied) in self.parameters.iter().zip(&inputs) {
             let resolved = substitute_type(parameter, &own_types);
-            if (resolved.contains_number() || supplied.contains_number())
+            if (resolved.contains_numeric() || supplied.contains_numeric())
                 && !crate::module::has_unbound_type_parameters(parameter, &own_types)
             {
                 continue;
@@ -199,7 +204,7 @@ impl CallbackShape {
             }
         }
         let resolved = substitute_type(&self.result, &own_types);
-        let numeric_result = (resolved.contains_number() || output.contains_number())
+        let numeric_result = (resolved.contains_numeric() || output.contains_numeric())
             && !crate::module::has_unbound_type_parameters(&self.result, &own_types);
         if !numeric_result && !crate::module::unify_type(&self.result, &output, &mut own_types) {
             return Err(format!(
@@ -403,7 +408,7 @@ impl OperationDescriptor {
         self.implementation
     }
 
-    /// A contextual inference template exists only for a single value overload.
+    /// A contextual inference template exists for a common generic shape.
     /// Multiple scalar overloads must wait for argument evidence.
     pub(crate) fn inference_overload(&self) -> Option<&OperationOverload> {
         if self.implementation.is_math() {
@@ -414,7 +419,35 @@ impl OperationDescriptor {
             .iter()
             .filter(|overload| matches!(overload.input(), OperationInputType::Value(_)));
         let first = values.next()?;
-        values.next().is_none().then_some(first)
+        (matches!(
+            self.implementation,
+            StandardOperation::Take | StandardOperation::Drop
+        ) || values.next().is_none())
+        .then_some(first)
+    }
+
+    // Shared generic slots may infer context even when a positional parameter
+    // has distinct concrete overload families. The full tuple resolver checks
+    // those varying parameters after inference.
+    pub(crate) fn inference_input(&self, index: usize) -> &ValueType {
+        let template = self
+            .inference_overload()
+            .expect("contextual inference template");
+        let OperationInputType::Value(input) = template.parameters()[index].input() else {
+            unreachable!("value call parameter")
+        };
+        if self
+            .overloads
+            .iter()
+            .filter(|overload| matches!(overload.input(), OperationInputType::Value(_)))
+            .all(|overload| {
+                overload.parameters()[index].input() == template.parameters()[index].input()
+            })
+        {
+            input
+        } else {
+            &ValueType::Any
+        }
     }
 
     pub(crate) fn call_arity(&self) -> usize {
@@ -1057,7 +1090,7 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
                 Abs,
                 vec!["value"],
                 true,
-                "Return the absolute value, preserving Int or Float. A Number argument has a Number result. Int minimum raises integer overflow.",
+                "Return the absolute value in the input family. Int minimum raises integer overflow.",
             ),
             "min" => (
                 Min,
@@ -1081,32 +1114,32 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
                 Floor,
                 vec!["value"],
                 false,
-                "Return the largest integral Float at or below the input; no Int conversion.",
+                "Return the largest integral Number or Float at or below the input, preserving its family.",
             ),
             "ceil" => (
                 Ceil,
                 vec!["value"],
                 false,
-                "Return the smallest integral Float at or above the input; no Int conversion.",
+                "Return the smallest integral Number or Float at or above the input, preserving its family.",
             ),
             "round" => (
                 Round,
                 vec!["value"],
                 false,
-                "Round to the nearest integral Float, with ties away from zero.",
+                "Round Number or Float to the nearest integral value in the same family, with ties away from zero.",
             ),
             "sqrt" => (
                 Sqrt,
                 vec!["value"],
                 false,
-                "Return the correctly rounded binary64 square root (nearest, ties to even). Negative inputs raise an operation Error.",
+                "Return the correctly rounded square root in the Number or Float family (nearest, ties to even). Negative inputs raise an operation Error.",
             ),
             _ => return None,
         };
         let families = if homogeneous {
-            vec![ValueType::Int, ValueType::Float]
+            vec![ValueType::Int, ValueType::Float, ValueType::Number]
         } else {
-            vec![ValueType::Float]
+            vec![ValueType::Float, ValueType::Number]
         };
         let descriptor = OperationDescriptor {
             id: OperationId::new(module.clone(), name),
@@ -1256,12 +1289,12 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
                 let (implementation, documentation) = if name == "take" {
                     (
                         StandardOperation::Take,
-                        "Return the prefix of min(count, length) items; negative count is an Error.",
+                        "Return the prefix of min(count, length) items; count must be a nonnegative Int or exactly integral Number in the Int range.",
                     )
                 } else {
                     (
                         StandardOperation::Drop,
-                        "Return the suffix after min(count, length) items; negative count is an Error.",
+                        "Return the suffix after min(count, length) items; count must be a nonnegative Int or exactly integral Number in the Int range.",
                     )
                 };
                 (
@@ -1281,10 +1314,19 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
             .last_mut()
             .expect("callback parameter")
             .callback = callback;
+        let mut overloads = vec![overload];
+        if matches!(
+            implementation,
+            StandardOperation::Take | StandardOperation::Drop
+        ) {
+            let mut decimal_count = overloads[0].clone();
+            decimal_count.parameters[1].input = OperationInputType::Value(ValueType::Number);
+            overloads.push(decimal_count);
+        }
         let descriptor = OperationDescriptor {
             id: OperationId::new(module.clone(), name),
             type_parameters: generics.into_iter().map(str::to_owned).collect(),
-            overloads: vec![overload],
+            overloads,
             documentation: format!(
                 "{documentation} Validate types and any callback kind, arity and annotations even on empty input; share caller budgets and cancellation; stop on first failure."
             ),
@@ -1344,7 +1386,7 @@ pub fn standard_operation(module: &ModuleId, name: &str) -> Option<OperationDesc
                 JsonDecode,
                 vec![("input", Bytes)],
                 Any,
-                "Decode one strict UTF8 JSON document, at most 8 MiB/depth64. Reject duplicate keys and nonfinite numbers; retain array and object source order. Integer tokens fitting i64 become Int; other finite numbers become Float with possible precision loss. Share caller allocation, work and cancellation budgets; errors contain bounded escaped keys or byte offsets, never the document. Ordinary values have no automatic secret taint.",
+                "Decode one strict UTF8 JSON document, at most 8 MiB/depth64. Reject duplicate keys and numeric tokens outside the exact Number domain; retain array and object source order. Every numeric token becomes Number (34 significant digits, adjusted exponent -6143..6144, at most 4096 token bytes). Share caller allocation, work and cancellation budgets; errors contain bounded escaped keys or byte offsets, never the document. Ordinary values have no automatic secret taint.",
             ),
             _ => return None,
         };
@@ -1582,7 +1624,74 @@ pub(crate) fn standard_operations(module: &ModuleId) -> Vec<OperationDescriptor>
 }
 
 /// Scalar bodies run only after the descriptor's concrete tuple is selected.
-pub(crate) fn numeric_operation(
+/// Decimal work uses the live caller's control, including its rounding kernel.
+pub(crate) fn numeric_operation<E>(
+    descriptor: &OperationDescriptor,
+    arguments: &[Value],
+    poll: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Result<Value, OperationError>, E> {
+    use StandardOperation::{Abs, Ceil, Clamp, Floor, Max, Min, Round, Sqrt};
+    let [Value::Number(value), ..] = arguments else {
+        return Ok(concrete_numeric_operation(descriptor, arguments));
+    };
+    let invalid = |message: &str| OperationError::InvalidArgument {
+        operation: descriptor.id().qualified_name(),
+        message: message.to_owned(),
+    };
+    let mut kernel = Kernel::new(poll);
+    let result = match (descriptor.implementation, arguments) {
+        (Floor, [_]) => kernel.integral(*value, IntegralRounding::Floor),
+        (Ceil, [_]) => kernel.integral(*value, IntegralRounding::Ceil),
+        (Round, [_]) => kernel.integral(*value, IntegralRounding::Round),
+        (Sqrt, [_]) => {
+            if value.negative() {
+                return Ok(Err(invalid("square root requires a nonnegative value")));
+            }
+            kernel.sqrt(*value)
+        }
+        (Abs, [_]) => {
+            poll()?;
+            Ok(if value.negative() {
+                value.negated()
+            } else {
+                *value
+            })
+        }
+        (Min, [_, Value::Number(right)]) => {
+            poll()?;
+            Ok((*value).min(*right))
+        }
+        (Max, [_, Value::Number(right)]) => {
+            poll()?;
+            Ok((*value).max(*right))
+        }
+        (Clamp, [_, Value::Number(min), Value::Number(max)]) => {
+            poll()?;
+            if min > max {
+                return Ok(Err(invalid("minimum exceeds maximum")));
+            }
+            Ok((*value).clamp(*min, *max))
+        }
+        _ => unreachable!("numeric tuple validated"),
+    };
+    match result {
+        Ok(number) => Ok(Ok(Value::Number(number))),
+        Err(KernelError::Interrupted(error)) => Err(error),
+        Err(KernelError::Operation(reason)) => Ok(Err(OperationError::Decimal {
+            operator: match descriptor.implementation {
+                Floor => "floor",
+                Ceil => "ceil",
+                Round => "round",
+                Sqrt => "sqrt",
+                _ => unreachable!("only kernel math can return a decimal range error"),
+            },
+            reason,
+        })),
+        _ => unreachable!("scalar math does not parse or divide"),
+    }
+}
+
+fn concrete_numeric_operation(
     descriptor: &OperationDescriptor,
     arguments: &[Value],
 ) -> Result<Value, OperationError> {
@@ -1686,6 +1795,11 @@ pub enum OperationError {
     IntegerOverflow { operator: &'static str },
     /// A float operation produced a non-finite result.
     NonFiniteFloat,
+    /// A finite decimal operation violated its numeric domain.
+    Decimal {
+        operator: &'static str,
+        reason: crate::DecimalOperationError,
+    },
     /// Integer or float division or remainder by zero.
     DivisionByZero { operator: &'static str },
     /// An `Int` index outside the valid range of a list or string.
@@ -1739,6 +1853,7 @@ impl fmt::Display for OperationError {
             Self::NonFiniteFloat => {
                 formatter.write_str("float operation produced a non-finite result")
             }
+            Self::Decimal { operator, reason } => write!(formatter, "`{operator}`: {reason}"),
             Self::DivisionByZero { operator } => write!(formatter, "`{operator}` by zero"),
             Self::IndexOutOfRange { index, length } => {
                 write!(formatter, "index {index} is outside length {length}")
@@ -1808,8 +1923,74 @@ fn float_value(value: f64) -> Result<Value, OperationError> {
         .map_err(|_| OperationError::NonFiniteFloat)
 }
 
+/// Routes decimal arithmetic through the bounded kernel. The evaluator supplies
+/// its own control, while source-independent Rust calls use an infallible poll.
+pub(crate) fn decimal_binary<E>(
+    operator: BinaryOperator,
+    left: &Value,
+    right: &Value,
+    poll: &mut dyn FnMut() -> Result<(), E>,
+) -> Option<Result<Value, KernelError<E>>> {
+    if !(matches!(left, Value::Number(_)) && matches!(right, Value::Number(_) | Value::Int(_))
+        || matches!(right, Value::Number(_)) && matches!(left, Value::Number(_) | Value::Int(_)))
+    {
+        return None;
+    }
+    if !matches!(
+        operator,
+        BinaryOperator::Add
+            | BinaryOperator::Subtract
+            | BinaryOperator::Multiply
+            | BinaryOperator::Divide
+            | BinaryOperator::Remainder
+    ) {
+        return None;
+    }
+    let mut kernel = Kernel::new(poll);
+    Some((|| {
+        let mut decimal = |value: &Value| match value {
+            Value::Number(number) => Ok(*number),
+            Value::Int(integer) => kernel.int_to_decimal(*integer),
+            _ => unreachable!("checked decimal operand pair"),
+        };
+        let a = decimal(left)?;
+        let b = decimal(right)?;
+        match operator {
+            BinaryOperator::Add => kernel.add(a, b),
+            BinaryOperator::Subtract => kernel.add(a, b.negated()),
+            BinaryOperator::Multiply => kernel.multiply(a, b),
+            BinaryOperator::Divide => kernel.divide(a, b),
+            BinaryOperator::Remainder => kernel.remainder(a, b),
+            _ => unreachable!("checked arithmetic operator"),
+        }
+        .map(Value::Number)
+    })())
+}
+
+fn pure_decimal_binary(
+    operator: BinaryOperator,
+    name: &'static str,
+    left: &Value,
+    right: &Value,
+) -> Option<Result<Value, OperationError>> {
+    decimal_binary(operator, left, right, &mut || Ok::<_, Infallible>(())).map(|result| {
+        result.map_err(|error| match error {
+            KernelError::Operation(reason) => OperationError::Decimal {
+                operator: name,
+                reason,
+            },
+            KernelError::DivisionByZero => OperationError::DivisionByZero { operator: name },
+            KernelError::Interrupted(never) => match never {},
+            KernelError::Input(_) => unreachable!("arithmetic does not parse source literals"),
+        })
+    })
+}
+
 /// Adds two numeric values.
 pub fn add(left: &Value, right: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_binary(BinaryOperator::Add, "+", left, right) {
+        return result;
+    }
     match numeric_pair("+", left, right)? {
         Numeric::Ints(a, b) => a
             .checked_add(b)
@@ -1821,6 +2002,9 @@ pub fn add(left: &Value, right: &Value) -> Result<Value, OperationError> {
 
 /// Subtracts the right numeric value from the left.
 pub fn subtract(left: &Value, right: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_binary(BinaryOperator::Subtract, "-", left, right) {
+        return result;
+    }
     match numeric_pair("-", left, right)? {
         Numeric::Ints(a, b) => a
             .checked_sub(b)
@@ -1832,6 +2016,9 @@ pub fn subtract(left: &Value, right: &Value) -> Result<Value, OperationError> {
 
 /// Multiplies two numeric values.
 pub fn multiply(left: &Value, right: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_binary(BinaryOperator::Multiply, "*", left, right) {
+        return result;
+    }
     match numeric_pair("*", left, right)? {
         Numeric::Ints(a, b) => a
             .checked_mul(b)
@@ -1843,6 +2030,9 @@ pub fn multiply(left: &Value, right: &Value) -> Result<Value, OperationError> {
 
 /// Divides the left numeric value by the right, flooring integer results.
 pub fn divide(left: &Value, right: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_binary(BinaryOperator::Divide, "/", left, right) {
+        return result;
+    }
     match numeric_pair("/", left, right)? {
         Numeric::Ints(a, b) => floored_div(a, b).map(Value::Int),
         Numeric::Floats(a, b) => {
@@ -1856,6 +2046,9 @@ pub fn divide(left: &Value, right: &Value) -> Result<Value, OperationError> {
 
 /// Computes the floored remainder of the left value by the right.
 pub fn remainder(left: &Value, right: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_binary(BinaryOperator::Remainder, "%", left, right) {
+        return result;
+    }
     match numeric_pair("%", left, right)? {
         Numeric::Ints(a, b) => floored_rem(a, b).map(Value::Int),
         Numeric::Floats(a, b) => {
@@ -1875,6 +2068,7 @@ pub fn negate(value: &Value) -> Result<Value, OperationError> {
             .map(Value::Int)
             .ok_or(OperationError::IntegerOverflow { operator: "-" }),
         Value::Float(a) => float_value(-a.get()),
+        Value::Number(a) => Ok(Value::Number(a.negated())),
         _ => Err(unsupported("-", [value])),
     }
 }
@@ -1882,7 +2076,7 @@ pub fn negate(value: &Value) -> Result<Value, OperationError> {
 /// Applies unary plus, which returns a numeric value unchanged.
 pub fn plus(value: &Value) -> Result<Value, OperationError> {
     match value {
-        Value::Int(_) | Value::Float(_) => Ok(value.clone()),
+        Value::Int(_) | Value::Float(_) | Value::Number(_) => Ok(value.clone()),
         _ => Err(unsupported("+", [value])),
     }
 }
@@ -1920,6 +2114,9 @@ fn floored_rem(a: i64, b: i64) -> Result<i64, OperationError> {
 
 /// Compares two values within the ratified ordering domains.
 pub fn order(left: &Value, right: &Value) -> Result<Ordering, OperationError> {
+    if let Some(result) = decimal_order(left, right, &mut || Ok::<_, Infallible>(())) {
+        return Ok(result.expect("finite numeric comparison cannot fail"));
+    }
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
         (Value::Int(a), Value::Float(b)) => Ok(compare_int_float(*a, b.get())),
@@ -1936,6 +2133,24 @@ pub fn order(left: &Value, right: &Value) -> Result<Ordering, OperationError> {
         (Value::List(a), Value::List(b)) => order_lists(a, b),
         _ => Err(unsupported("<", [left, right])),
     }
+}
+
+pub(crate) fn decimal_order<E>(
+    left: &Value,
+    right: &Value,
+    poll: &mut dyn FnMut() -> Result<(), E>,
+) -> Option<Result<Ordering, KernelError<E>>> {
+    let mut kernel = Kernel::new(poll);
+    Some(match (left, right) {
+        (Value::Number(a), Value::Number(b)) => {
+            poll().map_err(KernelError::Interrupted).map(|()| a.cmp(b))
+        }
+        (Value::Number(a), Value::Int(b)) => kernel.int_to_decimal(*b).map(|b| a.cmp(&b)),
+        (Value::Int(a), Value::Number(b)) => kernel.int_to_decimal(*a).map(|a| a.cmp(b)),
+        (Value::Number(a), Value::Float(b)) => kernel.compare_float(*a, *b),
+        (Value::Float(a), Value::Number(b)) => kernel.compare_float(*b, *a).map(Ordering::reverse),
+        _ => return None,
+    })
 }
 
 fn order_lists(left: &[Value], right: &[Value]) -> Result<Ordering, OperationError> {
@@ -2011,6 +2226,7 @@ pub fn member(element: &Value, container: &Value) -> Result<Value, OperationErro
     let present = match container {
         Value::Range(span) => match element {
             Value::Int(value) => span.contains(*value),
+            Value::Number(value) => span.contains(decimal_position(*value, "in")?),
             _ => return Err(unsupported("in", [element, container])),
         },
         Value::List(items) => items.iter().any(|item| item == element),
@@ -2030,6 +2246,9 @@ pub fn member(element: &Value, container: &Value) -> Result<Value, OperationErro
 /// Evaluates `target[index]`.
 pub fn index(target: &Value, index: &Value) -> Result<Value, OperationError> {
     match (target, index) {
+        (Value::List(_) | Value::String(_), Value::Number(position)) => {
+            self::index(target, &Value::Int(decimal_position(*position, "[]")?))
+        }
         (Value::List(items), Value::Int(position)) => {
             let position = checked_position(*position, items.len())?;
             Ok(items[position].clone())
@@ -2185,6 +2404,21 @@ fn source_span_fields(source: &str, span: opaal_syntax::Span) -> Vec<(String, Va
 /// Builds a `Range` value from `Int` endpoints.
 pub fn range(start: &Value, end: &Value, inclusive_end: bool) -> Result<Value, OperationError> {
     match (start, end) {
+        (Value::Number(a), Value::Number(b)) => Ok(Value::from(Range::new(
+            decimal_position(*a, "..")?,
+            decimal_position(*b, "..")?,
+            inclusive_end,
+        ))),
+        (Value::Number(a), Value::Int(b)) => Ok(Value::from(Range::new(
+            decimal_position(*a, "..")?,
+            *b,
+            inclusive_end,
+        ))),
+        (Value::Int(a), Value::Number(b)) => Ok(Value::from(Range::new(
+            *a,
+            decimal_position(*b, "..")?,
+            inclusive_end,
+        ))),
         (Value::Int(start), Value::Int(end)) => {
             Ok(Value::from(Range::new(*start, *end, inclusive_end)))
         }
@@ -2192,8 +2426,61 @@ pub fn range(start: &Value, end: &Value, inclusive_end: bool) -> Result<Value, O
     }
 }
 
+pub(crate) fn decimal_position(
+    value: crate::DecimalNumber,
+    operator: &'static str,
+) -> Result<i64, OperationError> {
+    let result = Kernel::new(&mut || Ok::<_, Infallible>(())).decimal_to_int(value, true);
+    result.map_err(|error| match error {
+        KernelError::Operation(reason) => OperationError::Decimal { operator, reason },
+        _ => unreachable!("exact decimal projection only returns operation errors"),
+    })
+}
+
+pub(crate) fn decimal_conversion<E>(
+    intrinsic: ExpressionIntrinsic,
+    value: &Value,
+    poll: &mut dyn FnMut() -> Result<(), E>,
+) -> Option<Result<Value, KernelError<E>>> {
+    let mut kernel = Kernel::new(poll);
+    Some(match (intrinsic, value) {
+        (ExpressionIntrinsic::Int, Value::Number(number)) => {
+            kernel.decimal_to_int(*number, false).map(Value::Int)
+        }
+        (ExpressionIntrinsic::Float, Value::Number(number)) => {
+            kernel.decimal_to_float(*number).map(Value::Float)
+        }
+        (ExpressionIntrinsic::Number, Value::Number(number)) => Ok(Value::Number(*number)),
+        (ExpressionIntrinsic::Number, Value::Int(integer)) => {
+            kernel.int_to_decimal(*integer).map(Value::Number)
+        }
+        (ExpressionIntrinsic::Number, Value::Float(float)) => {
+            kernel.float_to_decimal(*float).map(Value::Number)
+        }
+        _ => return None,
+    })
+}
+
+fn pure_decimal_conversion(
+    intrinsic: ExpressionIntrinsic,
+    value: &Value,
+) -> Option<Result<Value, OperationError>> {
+    decimal_conversion(intrinsic, value, &mut || Ok::<_, Infallible>(())).map(|result| {
+        result.map_err(|error| match error {
+            KernelError::Operation(reason) => OperationError::Decimal {
+                operator: intrinsic.name(),
+                reason,
+            },
+            _ => unreachable!("decimal conversion only returns operation errors"),
+        })
+    })
+}
+
 /// Converts a numeric value to `Int`, truncating a finite float toward zero.
 pub fn to_int(value: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_conversion(ExpressionIntrinsic::Int, value) {
+        return result;
+    }
     const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
     match value {
         Value::Int(integer) => Ok(Value::Int(*integer)),
@@ -2211,6 +2498,9 @@ pub fn to_int(value: &Value) -> Result<Value, OperationError> {
 
 /// Converts a numeric value to `Float`, widening an integer without error.
 pub fn to_float(value: &Value) -> Result<Value, OperationError> {
+    if let Some(result) = pure_decimal_conversion(ExpressionIntrinsic::Float, value) {
+        return result;
+    }
     match value {
         Value::Int(integer) => Ok(Value::from(
             FiniteFloat::new(*integer as f64).expect("every i64 has a finite binary64 image"),
@@ -2218,4 +2508,10 @@ pub fn to_float(value: &Value) -> Result<Value, OperationError> {
         Value::Float(float) => Ok(Value::Float(*float)),
         _ => Err(unsupported("float", [value])),
     }
+}
+
+/// Converts a numeric value to the finite decimal domain.
+pub(crate) fn to_number(value: &Value) -> Result<Value, OperationError> {
+    pure_decimal_conversion(ExpressionIntrinsic::Number, value)
+        .unwrap_or_else(|| Err(unsupported("number", [value])))
 }

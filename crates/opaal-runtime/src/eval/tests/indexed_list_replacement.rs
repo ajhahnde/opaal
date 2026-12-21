@@ -80,7 +80,7 @@ fn exact_copy_type_depth_budgets_and_first_excess_never_publish() {
             budget.collection_bytes(),
             (2 * length * size_of::<Value>() + 2 * size_of::<usize>()) as u64
         );
-        assert_eq!(budget.used(), (length + 4) as u64);
+        assert_eq!(budget.used(), (length + 6) as u64);
         assert_eq!(budget.peak_call_depth(), 1);
         for limit in [
             ResourceBudget::steps(budget.used() - 1),

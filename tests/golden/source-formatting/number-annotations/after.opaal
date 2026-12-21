@@ -33,7 +33,7 @@ mut results: List[Number] = [selected(true), via_if(false)]
 results[0] = via_match(true)
 let negative: Number = -results[0]
 
-if 5 / results[0] != 2 || 6 / results[1] != 2.4 || math::abs(negative) != 2 {
+if 5 / results[0] != 2.5 || 6 / results[1] != 2.4 || math::abs(negative) != 2 {
     throw "unexpected numeric result"
 }
 

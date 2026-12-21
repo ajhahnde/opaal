@@ -247,7 +247,7 @@ fn complete_source_oracle_and_mismatched_ast_are_equal() {
 fn closures_and_repeated_calls_keep_fact_and_parse_count() {
     for text in [
         "def candidate() -> Int { return 7 }\ncandidate",
-        "let candidate = {|| 7}\ncandidate",
+        "let candidate = {|| -> Int 7}\ncandidate",
     ] {
         let source = SourceFile::new(SourceId::new(2), "pure.opaal", text);
         let script = parsed(&source);

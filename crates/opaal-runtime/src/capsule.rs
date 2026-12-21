@@ -31,7 +31,7 @@ use crate::{
 
 const MAGIC: &[u8; 8] = b"OPAALCAP";
 const COMPLETION_MAGIC: &[u8; 8] = b"OPAALEND";
-const VERSION: u16 = 6;
+const VERSION: u16 = 7;
 const MAX_CAPSULE_DEPTH: usize = 64;
 const MAX_CAPSULE_ITEMS: usize = 1_000_000;
 pub const MAX_CAPSULE_BYTES: usize = 16 * 1024 * 1024;
@@ -1215,6 +1215,16 @@ fn encode_value_at(
             encoder.u8(3);
             encoder.u64(value.get().to_bits());
         }
+        Value::Number(value) => {
+            encoder.u8(19);
+            encoder.bool(value.negative());
+            encoder
+                .bytes
+                .extend_from_slice(&value.coefficient().to_le_bytes());
+            encoder
+                .bytes
+                .extend_from_slice(&value.exponent().to_le_bytes());
+        }
         Value::String(value) => {
             encoder.u8(4);
             encoder.string(value)?;
@@ -1328,6 +1338,15 @@ fn decode_value(
             FiniteFloat::new(f64::from_bits(decoder.u64()?))
                 .map_err(|error| CapsuleError::new(error.to_string()))?,
         ),
+        19 => {
+            let negative = decoder.bool()?;
+            let coefficient = u128::from_le_bytes(decoder.take(16)?.try_into().unwrap());
+            let exponent = i16::from_le_bytes(decoder.take(2)?.try_into().unwrap());
+            Value::Number(
+                crate::DecimalNumber::from_parts(negative, coefficient, exponent)
+                    .map_err(|error| CapsuleError::new(error.to_string()))?,
+            )
+        }
         4 => Value::string(decoder.string()?),
         5 => Value::bytes(decoder.byte_string()?),
         6 => Value::Path(NativePath::new(decoder.native()?)),
@@ -2083,6 +2102,99 @@ mod tests {
     }
 
     #[test]
+    fn decimal_value_codec_checks_canonical_parts() {
+        for text in [
+            "0",
+            "-0.1",
+            "1e-6143",
+            "9.999999999999999999999999999999999e6144",
+        ] {
+            let decimal = text.parse::<crate::DecimalNumber>().unwrap();
+            let mut encoder = Encoder::default();
+            encode_value(&mut encoder, &Value::Number(decimal), &BTreeMap::new()).unwrap();
+            assert_eq!(encoder.bytes.len(), 20);
+            assert_eq!(encoder.bytes[0], 19);
+            let mut decoder = Decoder::new(&encoder.bytes);
+            assert!(
+                matches!(decode_value(&mut decoder, &[], 0).unwrap(), Value::Number(value) if value == decimal)
+            );
+            assert_eq!(decoder.remaining(), 0);
+            for length in 0..encoder.bytes.len() {
+                assert!(decode_value(&mut Decoder::new(&encoder.bytes[..length]), &[], 0).is_err());
+            }
+        }
+        let mut bad = [0; 20];
+        bad[0] = 19;
+        bad[1] = 2;
+        assert!(decode_value(&mut Decoder::new(&bad), &[], 0).is_err());
+        bad[1] = 1;
+        assert!(decode_value(&mut Decoder::new(&bad), &[], 0).is_err());
+        bad[1] = 0;
+        bad[2] = 10;
+        assert!(decode_value(&mut Decoder::new(&bad), &[], 0).is_err());
+    }
+
+    #[test]
+    fn decimal_literal_selection_is_reconstructed_for_callables() {
+        use crate::eval::{
+            Completion, EvalLimits, evaluate_in_environment_owned_with_binding_types,
+        };
+        use crate::module::ModuleAliasRegistry;
+        use opaal_syntax::{ParseOutcome, parse_opaal};
+
+        let source = Arc::new(SourceFile::new(
+            SourceId::new(92),
+            "numeric.opaal",
+            "let i: Int = 5\nlet f: Float = 0.1\ndef process() -> (Int, Float, Number) { return (i / 2, f + 0.1, 5 / 2) }",
+        ));
+        let ParseOutcome::Complete(script) = parse_opaal(&source) else {
+            panic!("fixture must parse");
+        };
+        let types = RuntimeBindingTypes::analyze_repl_source(
+            &source,
+            &script,
+            &ModuleAliasRegistry::default(),
+        )
+        .unwrap();
+        let mut scope = ScopeStack::new();
+        evaluate_in_environment_owned_with_binding_types(
+            &script,
+            source,
+            &mut scope,
+            &mut Environment::new(),
+            &EvalLimits::default(),
+            Arc::new(types),
+        )
+        .unwrap();
+        let wire = encode_background_capsule(
+            "next.opaal",
+            "",
+            Path::new("/project"),
+            &Environment::new(),
+            None,
+            &scope,
+            options(),
+        )
+        .unwrap();
+        let decoded = decode_background_capsule(&wire).unwrap();
+        let caller = SourceFile::new(SourceId::new(93), "next.opaal", "process()");
+        let Completion::Value(Value::Tuple(values)) = crate::eval::apply_callable(
+            decoded.scope().get("process").unwrap(),
+            &[],
+            &caller,
+            caller.span(0..9).unwrap(),
+            &mut Environment::new(),
+            &EvalLimits::default(),
+        )
+        .unwrap() else {
+            panic!("expected tuple result");
+        };
+        assert!(
+            matches!(values.as_ref(), [Value::Int(2), Value::Float(value), Value::Number(decimal)] if value.get() == 0.2 && decimal.to_string() == "2.5")
+        );
+    }
+
+    #[test]
     fn worker_scope_refuses_over_depth_values_and_types_before_binding() {
         std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
@@ -2301,7 +2413,7 @@ mod tests {
             decode_background_capsule(&wire).unwrap()
         };
         let decoded = round_trip(
-            "import std::math::{abs as magnitude_of}\ndef process() -> Int { return magnitude_of(-7) }",
+            "import std::math::{abs as magnitude_of}\ndef process() -> Int { return magnitude_of(@int(-7)) }",
         );
         assert!(matches!(
             apply(decoded.scope().get("process").unwrap(), &[]).unwrap(),
@@ -2309,7 +2421,7 @@ mod tests {
         ));
 
         let decoded = round_trip(
-            "import std::list as list\nlet amount = 3\ndef transform(x: Int) -> Int { x + amount }\ndef process(items: List[Int]) -> List[Int] { list::map[Int, Int](items, transform) }",
+            "import std::list as list\nlet amount: Int = 3\ndef transform(x: Int) -> Int { x + amount }\ndef process(items: List[Int]) -> List[Int] { list::map[Int, Int](items, transform) }",
         );
         let process = decoded.scope().get("process").unwrap();
         assert!(matches!(
@@ -2338,15 +2450,15 @@ mod tests {
         let list_type = ValueType::List(Box::new(ValueType::Number));
         assert_eq!(scope.declared_type("scalar"), Some(&ValueType::Number));
         assert_eq!(scope.declared_type("items"), Some(&list_type));
-        let fraction = Value::Float(FiniteFloat::new(0.5).unwrap());
+        let fraction = Value::Number("0.5".parse().unwrap());
         let Completion::Value(Value::Tuple(result)) =
             apply(scope.get("process").unwrap(), &[fraction]).unwrap()
         else {
             panic!("restored callable must produce a tuple");
         };
-        assert!(matches!(&result[0], Value::Float(value) if value.get() == 2.5));
+        assert!(matches!(&result[0], Value::Number(value) if value.to_string() == "2.5"));
         assert!(matches!(&result[1], Value::List(items) if matches!(
-            items.as_ref(), [Value::Int(2), Value::Float(value)] if value.get() == 2.5
+            items.as_ref(), [Value::Number(whole), Value::Number(fraction)] if whole.to_string() == "2" && fraction.to_string() == "2.5"
         )));
         let Value::NominalRecord(boxed) = &result[2] else {
             panic!("restored callable must retain the nominal identity");

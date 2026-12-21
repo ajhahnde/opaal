@@ -398,8 +398,8 @@ fn number_generic_calls_preserve_invariant_nominal_arguments() {
     for source in [
         "let wrong: Box[Number] = wrap[Int](1)",
         "let wrong: Box[List[Number]] = wrap[List[Int]]([1])",
-        "let wrong = choose(1, 2.5)",
-        "let wrong = choose(2.5, 1)",
+        "let wrong = choose(@int(1), 2.5)",
+        "let wrong = choose(2.5, @int(1))",
     ] {
         assert!(numeric::try_load(&format!("{declarations}\n{source}")).is_err());
     }

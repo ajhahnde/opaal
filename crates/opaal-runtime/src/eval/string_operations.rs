@@ -230,8 +230,11 @@ impl Evaluator<'_, '_> {
         }
         if descriptor.implementation().is_math() {
             self.check_cancel(span)?;
-            let result = crate::operation::numeric_operation(descriptor, &arguments)
-                .map_err(|error| self.operation(error, span));
+            let result = crate::operation::numeric_operation(descriptor, &arguments, &mut || {
+                self.check_cancel(span)?;
+                self.charge(span)
+            })?
+            .map_err(|error| self.operation(error, span));
             self.check_cancel(span)?;
             return result;
         }

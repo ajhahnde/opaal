@@ -166,7 +166,7 @@ fn interactive_if_expressions_validate_known_arms_before_publication() {
         submit(
             &mut session,
             &sources,
-            "(if false { 1 } else { values::saved() })"
+            "(if false { @int(1) } else { values::saved() })"
         ),
         Value::Int(2)
     );
@@ -324,7 +324,7 @@ fn compound_assignments_survive_later_cells_restored_callbacks_and_failed_public
     submit(
         &mut session,
         &sources,
-        "def step(seed: Int) -> Int { mut total = seed; total += math::abs(-2); return total }",
+        "def step(seed: Int) -> Int { mut total = seed; total += math::abs(@int(-2)); return total }",
     );
     assert_eq!(
         submit(&mut session, &sources, "list::map([1, 2], step)"),
@@ -930,7 +930,7 @@ fn selected_values_functions_and_operations_survive_later_cells() {
     let sources = Sources::default();
     sources.put(
         "/work/model.opaal",
-        "let code = 7\ndef make(value: Int) -> Int { return value + 1 }\nexport {code, make}\n",
+        "let code: Int = 7\ndef make(value: Int) -> Int { return value + 1 }\nexport {code, make}\n",
     );
     let mut session = session();
     submit(
@@ -1099,7 +1099,7 @@ fn selected_operations_follow_lexical_publication_and_nested_shadowing() {
     submit(
         &mut session,
         &sources,
-        "def shadow() -> Int {let magnitude_of = {|value| value + 1}; return magnitude_of(-7)}",
+        "def shadow() -> Int {let magnitude_of = {|value: Int| value + 1}; return magnitude_of(-7)}",
     );
     assert_eq!(submit(&mut session, &sources, "shadow()"), Value::Int(-6));
     submit(
@@ -1163,7 +1163,11 @@ fn list_spreads_retain_values_and_callbacks_inside_spread_operands_across_cells(
         "let callbacks = [...[{|x: Int| -> Int x + 1}]]",
     );
     assert_eq!(
-        submit(&mut session, &sources, "list::map([3], callbacks[0])"),
+        submit(
+            &mut session,
+            &sources,
+            "list::map[Int, Int]([3], callbacks[0])"
+        ),
         Value::list(vec![Value::Int(4)])
     );
     submit(
@@ -1180,7 +1184,7 @@ fn list_spreads_retain_values_and_callbacks_inside_spread_operands_across_cells(
 #[test]
 fn prefix_file_exports_and_inert_direct_exports_survive_retained_cells() {
     let sources = Sources::default();
-    sources.put("/work/model.opaal", "export {check_*}\nlet [check_left, check_right] = [2, 3]\ndef check_sum() -> Int { return check_left + check_right }\n");
+    sources.put("/work/model.opaal", "export {check_*}\nlet [check_left, check_right]: List[Int] = [2, 3]\ndef check_sum() -> Int { return check_left + check_right }\n");
     let mut session = session();
     submit(&mut session, &sources, "import './model.opaal' as model");
     assert_eq!(
@@ -1312,7 +1316,7 @@ fn indexed_replacement_retains_cell_types_aliases_and_index_only_callables() {
     submit(
         &mut session,
         &sources,
-        "def replace(input: List[Int]) -> List[Int] { mut result = input\nresult[position()] = 9\nreturn result }",
+        "def replace(input: List[Int]) -> List[Int] { mut result: List[Int] = input\nresult[position()] = 9\nreturn result }",
     );
     assert_eq!(
         submit(&mut session, &sources, "replace(items)"),

@@ -448,6 +448,7 @@ impl Display<'_> {
             | Value::Bool(_)
             | Value::Int(_)
             | Value::Float(_)
+            | Value::Number(_)
             | Value::Duration(_)
             | Value::ByteSize(_)
             | Value::Range(_) => {

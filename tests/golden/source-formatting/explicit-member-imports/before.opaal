@@ -1,5 +1,5 @@
 import std::math
-let magnitude = math::abs(-7)
+let magnitude = math::abs(@int(-7))
 export {test_value}
 def test_value() -> Bool
 {

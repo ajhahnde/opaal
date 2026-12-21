@@ -28,6 +28,7 @@ impl ModuleSourceLoader for Source {
     fn load(&self, module: &ModuleId) -> Result<Vec<u8>, ModuleSourceError> {
         Ok(match module.path().file_name().unwrap().to_str().unwrap() {
             "api.opaal" => b"import std::math as math\nexport { math }\n".to_vec(),
+            "decimal-policy.opaal" => b"export let limit = 5\nexport let count: Int = 5\n".to_vec(),
             "report.opaal" => {
                 include_bytes!("../../../../examples/numeric-report/report.opaal").to_vec()
             }

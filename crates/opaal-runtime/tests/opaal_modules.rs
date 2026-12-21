@@ -228,7 +228,7 @@ fn selected_exports_keep_original_value_function_and_nominal_identity() {
         .maps("/work/main.opaal", "/work/main.opaal")
         .maps("/work/model.opaal", "/work/model.opaal")
         .maps("/work/facade.opaal", "/work/facade.opaal")
-        .contains("/work/model.opaal", "type Payload = {value: Int}\ndef make(value: Int) -> Payload { return Payload {value: value} }\nlet code = 7\nexport {Payload, make, code}\n")
+        .contains("/work/model.opaal", "type Payload = {value: Int}\ndef make(value: Int) -> Payload { return Payload {value: value} }\nlet code: Int = 7\nexport {Payload, make, code}\n")
         .contains("/work/facade.opaal", "import './model.opaal'::{Payload, make, code}\nexport {Payload, make, code}\n")
         .contains("/work/main.opaal", "import './facade.opaal'::{Payload, make as create, code}\nlet item: Payload = create(code)\nitem.value\n");
     let program = ModuleProgramLoader::new(&modules, &modules)
@@ -522,11 +522,11 @@ fn prefix_exports_are_source_local_whole_file_and_keep_concrete_navigation() {
         "export { check*, Item, Choice }\n",
         "import std::math as check_math\nimport std::math::{abs as check_abs}\n",
         "type Item = { value: Int }\nenum Choice { Yes(Int), No }\n",
-        "let [check_left, [check_right]] = [2, [3]]\nlet check = 0\n",
+        "let [check_left, [check_right]] = [@int(2), [@int(3)]]\nlet check = 0\n",
         "mut check_mut = 1\n",
         "def check_sum() -> Int { return check_left + check_right }\n",
         "action check_action() -> Int { effects {}  return 5 }\n",
-        "def hidden() -> Int { let check_nested = 9; return check_nested }\n",
+        "def hidden() -> Int { let check_nested: Int = 9; return check_nested }\n",
     );
     let modules = FakeModules::default()
         .maps("/main.opaal", "/main.opaal").maps("/model.opaal", "/model.opaal")

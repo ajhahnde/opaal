@@ -10,7 +10,7 @@ export def test_slice_effect() -> Bool
 {
     let rows: List[Int] = [10, 20]
     let selected = rows[0:if true {
-        1
+        @int(1)
     } else {
         end()
     }]

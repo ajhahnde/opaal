@@ -95,6 +95,6 @@ total";
     let generous = EvalLimits::new(CancellationToken::never(), ResourceBudget::steps(10_000));
     assert!(matches!(
         run(source, &generous).unwrap(),
-        Completion::Value(Value::Int(15))
+        Completion::Value(Value::Number(n)) if n.to_string() == "15"
     ));
 }

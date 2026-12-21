@@ -143,6 +143,7 @@ fn value_size<E>(
         Value::Null => add_size(4, bytes, fail),
         Value::Bool(value) => add_size(if *value { 4 } else { 5 }, bytes, fail),
         Value::Int(value) => add_size(value.to_string().len(), bytes, fail),
+        Value::Number(value) => add_size(value.to_string().len(), bytes, fail),
         Value::Float(value) => {
             let number = serde_json::Number::from_f64(value.get())
                 .ok_or_else(|| fail(invalid("image document contains a nonfinite number")))?;

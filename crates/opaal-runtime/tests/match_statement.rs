@@ -94,7 +94,7 @@ match 1 {
 }";
     assert_eq!(
         err(source),
-        RuntimeErrorKind::ConditionNotBool { actual: "int" }
+        RuntimeErrorKind::ConditionNotBool { actual: "number" }
     );
 }
 

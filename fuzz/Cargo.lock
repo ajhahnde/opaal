@@ -169,11 +169,11 @@ dependencies = [
 
 [[package]]
 name = "opaal-platform"
-version = "1.13.0"
+version = "1.14.0"
 
 [[package]]
 name = "opaal-runtime"
-version = "1.13.0"
+version = "1.14.0"
 dependencies = [
  "opaal-platform",
  "opaal-syntax",
@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "opaal-syntax"
-version = "1.13.0"
+version = "1.14.0"
 
 [[package]]
 name = "proc-macro2"

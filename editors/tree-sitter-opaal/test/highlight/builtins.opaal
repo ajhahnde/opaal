@@ -3,6 +3,11 @@ let latest: Status = @status
 #                    ^ variable.builtin
 let number = @int(3.0)
 #            ^ function.builtin
+let decimal: Number = @number(3.0)
+#            ^ type.builtin
+#                     ^ function.builtin
+let ordinary = number(2)
+#              ^ function
 let record = { status: result.status }
 #              ^ property
 #                             ^ property

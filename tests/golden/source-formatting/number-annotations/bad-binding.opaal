@@ -1,0 +1,2 @@
+let value: Number = 1.25
+let target: Int = value

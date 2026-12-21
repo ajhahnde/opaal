@@ -17,9 +17,9 @@ use support::{completed, load, run, try_load, value};
 fn construction_and_all_existing_pattern_contexts_share_expanded_semantics() {
     let expected = Value::list(vec![Value::string("api"), Value::Int(8080)]);
     for text in [
-        "let name = 'api'\nlet port = 8080\nlet fields = {name, port}\n[fields.name, fields.port]",
-        "type Server = {name: String, port: Int}\nlet name = 'api'\nlet port = 8080\nlet server = Server {name, port}\nlet Server {name: label, port: bound_port} = server\n[label, bound_port]",
-        "type Server[T] = {name: T, port: Int}\nlet name = 'api'\nlet port = 8080\nlet server: Server[String] = Server {name, port}\nlet pick = {|Server {name, port}| [name, port]}\npick(server)",
+        "let name = 'api'\nlet port: Int = 8080\nlet fields = {name, port}\n[fields.name, fields.port]",
+        "type Server = {name: String, port: Int}\nlet name = 'api'\nlet port: Int = 8080\nlet server = Server {name, port}\nlet Server {name: label, port: bound_port} = server\n[label, bound_port]",
+        "type Server[T] = {name: T, port: Int}\nlet name = 'api'\nlet port: Int = 8080\nlet server: Server[String] = Server {name, port}\nlet pick = {|Server {name, port}| [name, port]}\npick(server)",
         "type Server = {name: String, port: Int}\ndef pick(Server {name, port}: Server) { return [name, port] }\nlet server = Server {name: 'api', port: 8080}\npick(server)",
         "type Server = {name: String, port: Int}\nlet server = Server {name: 'api', port: 8080}\nmut Server {name, port} = server\nport += 0\n[name, port]",
         "type Server = {name: String, port: Int}\ndef pick(server: Server) { match server { Server {name, port} if port > 0 => { return [name, port] }; Server {name, port} => { return [] } }; return [] }\nlet server = Server {name: 'api', port: 8080}\npick(server)",
@@ -27,8 +27,7 @@ fn construction_and_all_existing_pattern_contexts_share_expanded_semantics() {
     ] {
         assert_eq!(value(text), expected, "{text}");
     }
-    let text =
-        "let name = 'api'\nlet port = 8080\nlet fields = {name, port}\n[fields.name, fields.port]";
+    let text = "let name = 'api'\nlet port: Int = 8080\nlet fields = {name, port}\n[fields.name, fields.port]";
     let file = SourceFile::new(SourceId::new(82), "record.opaal", text);
     let ParseOutcome::Complete(script) = parse_opaal(&file) else {
         panic!()
@@ -66,7 +65,7 @@ fn field_and_binding_validation_and_failure_publication_are_unchanged() {
     );
     assert_eq!(
         value(
-            "type Server = {name: Int}\nlet name = 1\nlet server = Server {name}\ndef pick(server: Server) { let Server {name} = server; return name }\npick(server)"
+            "type Server = {name: Int}\nlet name: Int = 1\nlet server = Server {name}\ndef pick(server: Server) { let Server {name} = server; return name }\npick(server)"
         ),
         Value::Int(1)
     );
@@ -92,7 +91,7 @@ fn field_and_binding_validation_and_failure_publication_are_unchanged() {
 #[test]
 fn queries_prioritize_the_lexical_reference_and_fresh_pattern_binding() {
     let program = load(
-        "# 界🙂\ntype Server = {name: Int}\nlet name = 7\nlet server = Server {name}\ndef pick(server: Server) { let Server {name} = server; return name }",
+        "# 界🙂\ntype Server = {name: Int}\nlet name: Int = 7\nlet server = Server {name}\ndef pick(server: Server) { let Server {name} = server; return name }",
     );
     let module = program.graph().root();
     let file = program.sources().source(module).unwrap();
@@ -102,7 +101,7 @@ fn queries_prioritize_the_lexical_reference_and_fresh_pattern_binding() {
     let read = text.find("Server {name}").unwrap() + "Server {".len();
     let binding = text.rfind("Server {name}").unwrap() + "Server {".len();
     let original = queries.definition_at(module, read).unwrap();
-    assert_eq!(original.span().start(), text.find("name = 7").unwrap());
+    assert_eq!(original.span().start(), text.find("name: Int = 7").unwrap());
     let fresh = queries.definition_at(module, binding).unwrap();
     assert_eq!(fresh.span().start(), binding);
     assert_eq!(
@@ -124,10 +123,10 @@ fn queries_prioritize_the_lexical_reference_and_fresh_pattern_binding() {
 #[test]
 fn shorthand_and_expanded_fields_charge_identical_runtime_budgets() {
     let short = load(
-        "type Item = {name: Int}\nlet name = 7\nlet item = Item {name}\nlet pick = {|Item {name}| {name}}\npick(item)",
+        "type Item = {name: Int}\nlet name: Int = 7\nlet item = Item {name}\nlet pick = {|Item {name}| {name}}\npick(item)",
     );
     let explicit = load(
-        "type Item = {name: Int}\nlet name = 7\nlet item = Item {name: name}\nlet pick = {|Item {name: name}| {name: name}}\npick(item)",
+        "type Item = {name: Int}\nlet name: Int = 7\nlet item = Item {name: name}\nlet pick = {|Item {name: name}| {name: name}}\npick(item)",
     );
     for budget in (0..50)
         .map(ResourceBudget::steps)

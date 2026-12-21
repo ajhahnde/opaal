@@ -292,7 +292,7 @@ fn throw_rejects_non_string_non_error_values() {
     let (_file, error) = error("throw 42");
     assert!(matches!(
         error.kind(),
-        RuntimeErrorKind::ThrowValueNotErrorOrString { actual: "int" }
+        RuntimeErrorKind::ThrowValueNotErrorOrString { actual: "number" }
     ));
 }
 

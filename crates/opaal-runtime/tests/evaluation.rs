@@ -31,13 +31,14 @@ fn int(value: i64) -> Value {
 #[test]
 fn literals_and_operators_produce_the_last_expression_value() {
     assert_eq!(ok("1 + 2 * 3"), int(7));
-    assert_eq!(ok("7 / 2"), int(3)); // floored integer division
+    assert!(matches!(ok("7 / 2"), Value::Number(n) if n.to_string() == "3.5"));
+    assert!(matches!(ok("let whole: Int = 7 / 2\nwhole"), Value::Int(3)));
     assert_eq!(ok("-5"), int(-5));
     assert_eq!(ok("0x10"), int(16));
     assert_eq!(ok("0o17"), int(15));
     assert_eq!(ok("0b101"), int(5));
     assert_eq!(
-        ok("1.0 / 4.0"),
+        ok("let binary: Float = 1.0 / 4.0\nbinary"),
         Value::from(opaal_runtime::FiniteFloat::new(0.25).unwrap())
     );
     assert_eq!(ok("true"), Value::Bool(true));
@@ -155,13 +156,10 @@ fn compound_assignment_matches_expanded_arithmetic_results_and_errors() {
         }
     }
     assert_eq!(
-        ok("mut x = -7\nx /= 3\nlet divided = x\nx = -7\nx %= 3\n[divided, x]"),
+        ok("mut x: Int = -7\nx /= 3\nlet divided = x\nx = -7\nx %= 3\n[divided, x]"),
         Value::list(vec![int(-3), int(2)])
     );
-    assert_eq!(
-        ok("mut x = 3\nx += 0.5\nx"),
-        Value::from(opaal_runtime::FiniteFloat::new(3.5).unwrap())
-    );
+    assert!(matches!(ok("mut x = 3\nx += 0.5\nx"), Value::Number(n) if n.to_string() == "3.5"));
 }
 
 #[test]

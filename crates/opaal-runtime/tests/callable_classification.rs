@@ -25,7 +25,7 @@ fn construct(text: &str) -> (SourceFile, Value) {
 fn raw_default_types_preserve_syntactic_effect_refusal_on_every_call() {
     for (text, refuses) in [
         ("def candidate() -> Int { return 7 }", false),
-        ("let candidate = {|| 7}", false),
+        ("let candidate = {|| -> Int 7}", false),
         ("action candidate() -> Int { effects {}  return 7 }", false),
         (
             "action candidate() -> Int { effects { clock.wall, }  return 7 }",

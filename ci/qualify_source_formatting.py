@@ -542,7 +542,9 @@ def if_expressions(run, work: Path, fixtures: Path, target: str) -> dict:
 
     require(success(invoke("routes.opaal"), "conditionally selected outcomes") == b"", "routes printed output")
     routes = destination / "routes.opaal"
-    routes.write_bytes(routes.read_bytes().replace(b"let selected = if true", b"let selected = if false", 1))
+    original = routes.read_bytes()
+    require(original.count(b"let selected: Int = if true") == 1, "conditional mutation target differs")
+    routes.write_bytes(original.replace(b"let selected: Int = if true", b"let selected: Int = if false", 1))
     require(invoke("routes.opaal").returncode == 1, "routes accepted an unselected abort")
     for name, code in (("wrong-type.opaal", b"SIG025"), ("invalid.opaal", b"OP1000"),
                        ("incomplete.opaal", b"SYN002")):
@@ -650,7 +652,7 @@ def number_annotations(run, work: Path, fixtures: Path, target: str) -> dict:
     canonical = sorted(name for name in NUMBER_ANNOTATION_FIXTURES
                        if name.endswith(".opaal") and name != "raw-input.opaal")
     success(source_run("format", "--check", *canonical), "Number canonical sources")
-    for name in ("before.opaal", "annotation.opaal", "after.opaal", "shadowed.opaal"):
+    for name in ("before.opaal", "annotation.opaal", "after.opaal", "shadowed.opaal", "arithmetic.opaal"):
         success(source_run("check", name), f"{name} source check")
         require(success(source_run(name), f"{name} execution") == b"", "Number driver printed output")
     wrong = source_run("check", "--format", "json", "bad-result.opaal")
@@ -674,8 +676,23 @@ def number_annotations(run, work: Path, fixtures: Path, target: str) -> dict:
             "Number raw cells differed")
     help_text = success(source_run(stdin=b"import std::math as math\nhelp math::abs\n"),
                         "Number operation help")
-    require(help_text.count(b"signature: std::math::abs") == 2
-            and b"A Number argument has a Number result." in help_text, "Number operation help differs")
+    require(help_text.count(b"signature: std::math::abs") == 3
+            and b"Return the absolute value in the input family." in help_text, "Number operation help differs")
+    decimal_raw = source_run(stdin=(directory / "decimal-raw-input.opaal").read_bytes())
+    values = [line.replace(b">> ", b"") for line in decimal_raw.stdout.splitlines()
+              if line.replace(b">> ", b"")]
+    require(decimal_raw.returncode == 0
+            and values == [b"2", b"2.5", b"8.14", b"1", b"5.5", b"0.3", b"4"]
+            and decimal_raw.stderr.count(b"error[RUN001]") == 2,
+            "Decimal arithmetic or interactive recovery differs")
+    binding = source_run("check", "--format", "json", "bad-binding.opaal")
+    require(binding.returncode == 1 and not binding.stderr, "stored Number admitted to Int")
+    diagnostic, = json.loads(binding.stdout)["diagnostics"]
+    text = (directory / "bad-binding.opaal").read_bytes()
+    primary = diagnostic["range"]
+    require(diagnostic["code"] == "SIG019"
+            and text[primary["start"]:primary["end"]] == b"value",
+            "Number binding diagnostic range differs")
     project = work / "number-project"
     project.mkdir()
     for name in ("opaal.toml", "authority.toml"):
@@ -733,15 +750,58 @@ def number_annotations(run, work: Path, fixtures: Path, target: str) -> dict:
             and not (project / "stale.journal").exists(), "stale Number task reached execution")
     try:
         shutil.copyfile(directory / "unsupported-input.opaal", tasks)
-        require(inspect() == [{"name": "value", "type": "Number", "binding_forms": []}],
-                "Number task advertised an input binding")
+        require(inspect() == [{"name": "value", "type": "List[Number]", "binding_forms": []}],
+                "List task unexpectedly advertised an input binding")
         before = set(project.iterdir())
         refused = invoke("check", *base, "--input", "value=2", "--format", "json")
         require(refused.returncode == 1 and b"TASK005" in refused.stderr
                 and set(project.iterdir()) == before, "Number task input refusal differs")
     finally:
         tasks.write_bytes(original)
+    shutil.copyfile(directory / "decimal-task.opaal", tasks)
+    require(inspect() == [{"name": "amount", "type": "Number", "binding_forms": ["value"]}],
+            "Number task binding form differs")
+    decimal_digests = {}
+    for spelling, stem in (("0.1", "decimal"), ("0.10", "equivalent")):
+        args = (*base, "--input", "amount=" + spelling)
+        success(invoke("check", *args, "--format", "json"), "decimal input check")
+        plan, journal, receipt, audit = (stem + suffix for suffix in
+                                        (".plan", ".journal", ".receipt", ".audit"))
+        accepted = success(invoke("plan", *args, "--expires-in", "900s", "--out", plan,
+                                  "--format", "digest"), "decimal input plan").decode().strip()
+        planned = json.loads((project / plan).read_bytes())
+        require(planned["inputs"][0]["value"] == spelling
+                and planned["inputs"][0]["type"] == "Number"
+                and planned["inputs"][0]["binding"] == "value"
+                and planned["tools"] == [] and planned["secrets"] == [],
+                "decimal plan input or authority differs")
+        success(invoke("execute", "--plan", plan, "--accept", accepted,
+                       "--journal", journal, "--receipt-out", receipt), "decimal execution")
+        require(json.loads((project / receipt).read_bytes())["primary"]["value_digest"] is None,
+                "metadata-only receipt leaked a value digest")
+        success(invoke("audit", "--project", "opaal.toml", "--journal", journal,
+                       "--out", audit), "decimal audit")
+        success(invoke("audit", "inspect", audit), "decimal audit inspection")
+        report = json.loads((project / audit).read_bytes())
+        require(report["accepted_plan_digest"] == accepted and report["completeness"] == "complete"
+                and report["primary"]["value_digest"] == "sha256:" + digest(b"0.3")
+                and [event["kind"] for event in report["events"]] == ["action-start", "action-end", "terminal"],
+                "decimal result or effects differ")
+        decimal_digests[spelling] = accepted
+    require(len(set(decimal_digests.values())) == 2, "equivalent input spelling lost plan identity")
+    for extra, code, message in (
+        (("--input", "amount=NaN"), 1, b"CHECK008"),
+        ((), 1, b"CHECK004"),
+        (("--input", "amount=0.1", "--input", "amount=0.2"), 2, b"duplicate input name"),
+        (("--input", "amount=1e6145"), 1, b"CHECK008"),
+    ):
+        before = set(project.iterdir())
+        invalid_input = invoke("check", *base, *extra, "--format", "json")
+        require(invalid_input.returncode == code and message in invalid_input.stderr
+                and set(project.iterdir()) == before,
+                "invalid decimal input reached execution")
     return {"fixture_cases": sorted(NUMBER_ANNOTATION_FIXTURES), "result_digests": outcomes,
+            "decimal_plan_digests": decimal_digests, "decimal_result_digest": "sha256:" + digest(b"0.3"),
             "stale_refusal": "EXECUTE_STALE", "input_refusal": "TASK005"}
 
 
@@ -1440,7 +1500,8 @@ def grouped_export_prefixes(run, work: Path, fixtures: Path, target: str) -> dic
         ("image-check", ["test_empty_expectation", "test_empty_revision", "test_invalid_decoder", "test_json_roundtrip",
                          "test_missing_revision", "test_negative_id", "test_negative_platform", "test_negative_revision",
                          "test_pass", "test_unsupported_descriptor"]),
-        ("repository-check", ["test_acquisition", "test_bad_shape", "test_findings", "test_inconsistent", "test_manifest", "test_pass"]),
+        ("repository-check", ["test_acquisition", "test_bad_shape", "test_findings", "test_fractional_finding",
+                              "test_inconsistent", "test_integral_finding", "test_manifest", "test_pass"]),
     ):
         example = destination / folder
         shutil.copytree(ROOT / "examples" / folder, example)
@@ -2056,10 +2117,10 @@ def explicit_builtin_queries(send, receive, request, work: Path, fixtures: Path,
     line = next(index for index, value in enumerate(lines) if "@int(" in value)
     column = lines[line].index("@int")
     hover = query("hover", line, column)
-    require("@int(value: Int | Float) -> Int" in hover["contents"]["value"], "Intrinsic hover differs")
+    require("@int(value: Number | Int | Float) -> Int" in hover["contents"]["value"], "Intrinsic hover differs")
     require(query("definition", line, column) is None, "Builtin reference has a lexical definition")
     signature = query("signatureHelp", line, lines[line].index("3.9") + 1)
-    require(signature["signatures"][0]["label"] == "@int(value: Int | Float) -> Int",
+    require(signature["signatures"][0]["label"] == "@int(value: Number | Int | Float) -> Int",
             "Intrinsic signature differs")
 
     for version, edited in ((2, "let value = ['界🙂', @staZZ]\n"), (3, "let value = @status\n")):
@@ -2191,7 +2252,8 @@ def number_queries(send, receive, request, work: Path, fixtures: Path) -> None:
     abs_help = query("signatureHelp", position("math::abs(negative)", len("math::abs(")))
     require([entry["label"] for entry in abs_help["signatures"]] == [
         "std::math::abs(value: Int) -> Int", "std::math::abs(value: Float) -> Float",
-    ] and all("A Number argument has a Number result." in entry["documentation"]["value"]
+        "std::math::abs(value: Number) -> Number",
+    ] and all("Return the absolute value in the input family." in entry["documentation"]["value"]
               for entry in abs_help["signatures"]), "abs signature help differs")
 
     require(update(3, (directory / "shadowed.opaal").read_text()) == [],
@@ -2350,7 +2412,7 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
                         lines = text.splitlines()
                         for binding, ty, declaration, use in (
                             ("i", "Int", (2, 4), (3, lines[3].index("i +"))),
-                            ("number", "Int", (2, 8), (3, lines[3].index("number"))),
+                            ("number", "Number", (2, 8), (3, lines[3].index("number"))),
                             ("label", "String", (6, 13), (7, lines[7].index("label"))),
                         ):
                             params = {"textDocument": {"uri": uri}, "position": {"line": use[0], "character": use[1]}}
@@ -2394,7 +2456,7 @@ def framed_formatting(binary: Path, work: Path, fixtures: Path, environment: dic
                                            "end": {"line": line, "character": 5}}} for line in (2, 3)],
                     "compound read/write references duplicate or lose the source token")
                 uri = (work / "indexed-query.opaal").as_uri()
-                lines = ["mut items: List[Int] = [1]", "let position = 0", "let replacement = 8",
+                lines = ["mut items: List[Int] = [1]", "let position = 0", "let replacement: Int = 8",
                          "# 界🙂", "items[({label: '界🙂', position}).position] = replacement", "items"]
                 send({"method": "textDocument/didOpen", "params": {"textDocument": {
                     "uri": uri, "languageId": "opaal", "version": 1, "text": "\n".join(lines) + "\n"}}})

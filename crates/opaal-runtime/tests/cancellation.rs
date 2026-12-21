@@ -128,7 +128,7 @@ fn cancellation_is_polled_before_a_call() {
     // `def` is not a call and does not trip.
     let source = "\
 def f() {
-    1
+    true
 }
 f()";
     let (file, completion) = run(source, &CancellationToken::from_fn(|| true));

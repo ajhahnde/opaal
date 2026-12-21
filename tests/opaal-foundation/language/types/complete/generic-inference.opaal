@@ -10,5 +10,5 @@ def dynamic(value)
 }
 
 let inferred = choose(1, 2)
-let explicit = choose[Int](dynamic(3), 4)
+let explicit = choose[Int](dynamic(@int(3)), 4)
 [inferred, explicit]

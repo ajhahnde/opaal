@@ -137,7 +137,7 @@ fn bounds_and_dynamic_failures_leave_the_original_list_unchanged() {
 #[test]
 fn original_root_index_and_rhs_query_locations_are_retained() {
     let program = load(
-        "# 界🙂\nmut items: List[Int] = [1]\nlet position = 0\nlet replacement = 8\nitems[position] = replacement\nitems",
+        "# 界🙂\nmut items: List[Int] = [1]\nlet position = 0\nlet replacement: Int = 8\nitems[position] = replacement\nitems",
     );
     let entry = program
         .sources()

@@ -145,13 +145,22 @@ its guard and result. Exhaustive matches over `TupleDepthError` need
 `MatchExceeded`, and `ModuleTypeError` adds `MatchArmMismatch` and
 `NonExhaustiveMatchExpression`.
 
-## Numeric annotations
+## Decimal Number
 
-Handle `ValueType::Number` in exhaustive matches over
-`opaal_runtime::module::ValueType`. `ValueType::Number.accepts(&value)`
-admits `Value::Int` and `Value::Float` without conversion. Resolved
-annotations and callable signatures report `Number` even when an invocation
-produces a concrete integer or float.
+`Value::Number(DecimalNumber)` carries an independent finite decimal. Construct
+one with exact decimal text via `str::parse::<DecimalNumber>()` or canonical
+parts via `DecimalNumber::from_parts`. `ValueType::Number.accepts(&value)` admits
+Number values. Int and Float remain distinct types, and numeric operators use
+the documented promotion rules.
+
+Rust callers using exhaustive matches must handle `ExpressionIntrinsic::Number`
+and `ModuleTypeError::NumberLiteral`. The fixed-size arrays
+`ExpressionIntrinsic::ALL` and `Builtin::ALL` now contain five and seven entries,
+respectively. The non-exhaustive `Value`, `OperationError`, and `RuntimeErrorKind`
+enums add `Number`, `Decimal`, and `NumberLiteral`, respectively. Handle the
+checked input and arithmetic reasons via `DecimalNumberError` and
+`DecimalOperationError`. The private execution capsule protocol uses version 7,
+requiring matching producer and consumer builds.
 
 ## Comprehension and slice visitors
 

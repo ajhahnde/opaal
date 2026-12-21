@@ -36,8 +36,8 @@ else:
 FIXTURES = "tests/golden/controlled-external-tools"
 ERRORS = {"acquisition": "Checker acquisition failed.", "output": "Checker output is invalid.",
           "manifest": "Repository manifest is invalid.", "policy": "Repository policy input is invalid."}
-POLICY_CASES = ["test_acquisition", "test_bad_shape", "test_findings", "test_inconsistent",
-                "test_manifest", "test_pass"]
+POLICY_CASES = ["test_acquisition", "test_bad_shape", "test_findings", "test_fractional_finding",
+                "test_inconsistent", "test_integral_finding", "test_manifest", "test_pass"]
 
 
 def sha(path):
@@ -174,7 +174,9 @@ def policy_change(binary, work, row):
         require(sha(policy) != hashlib.sha256(original[policy]).hexdigest(), "policy edit did not apply")
         view = test_view(success(command([binary, "test", "policy-tests.opaal", "--format", "json"],
                                          work, {}), "changed shared policy tests"))
-        require(view["counts"]["passed"] == 7, "changed policy cases differ")
+        require([case["name"] for case in view["cases"]] == sorted([*POLICY_CASES, "test_apache"])
+                and view["counts"]["passed"] == len(POLICY_CASES) + 1,
+                "changed policy cases differ")
         changed = {**row, "name": "changed-apache-policy", "report":
                    '{"findings":0,"manifest_ok":true,"passed":true}'}
         source = payload(row, "saved")
@@ -184,7 +186,7 @@ def policy_change(binary, work, row):
             assert_result(result, changed, "policy change " + label)
         require(orchestration == {name: sha(work / name) for name in orchestration},
                 "policy change modified task/evidence orchestration")
-        return {"pure_cases_passed": 7, "orchestration_sha256": orchestration,
+        return {"pure_cases_passed": view["counts"]["passed"], "orchestration_sha256": orchestration,
                 "policy_sha256": sha(policy), "tests_sha256": sha(tests),
                 "comparison_sha256": sha(comparison)}
     finally:

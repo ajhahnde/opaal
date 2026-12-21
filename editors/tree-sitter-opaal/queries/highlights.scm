@@ -65,12 +65,12 @@
  (#any-of? @variable.builtin "@status" "@args"))
 
 ((call_expression function: (builtin_reference) @function.builtin)
- (#any-of? @function.builtin "@env" "@float" "@glob" "@int"))
+ (#any-of? @function.builtin "@env" "@float" "@glob" "@int" "@number"))
 
 ((type_reference name: (identifier) @type.builtin)
  (#any-of? @type.builtin
   "Any" "Bool" "ByteSize" "Bytes" "Closure" "Duration" "Error" "Float"
-  "Function" "Int" "List" "Null" "Path" "Range" "Record" "Status" "String" "Table"))
+  "Function" "Int" "List" "Null" "Number" "Path" "Range" "Record" "Status" "String" "Table"))
 
 ([
   (command !force name: (command_name) @function.builtin)

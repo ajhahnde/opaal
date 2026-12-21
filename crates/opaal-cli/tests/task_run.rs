@@ -239,6 +239,91 @@ fn pure_task_views_compare_the_receipts_metadata_projection_and_allow_discarded_
 }
 
 #[test]
+fn accepted_number_task_binds_raw_text_and_audits_canonical_decimal_bytes() {
+    let project = Project::new();
+    let manifest = project.0.join("opaal.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, original.replace(">=1.13.0", ">=1.14.0")).unwrap();
+    fs::write(project.0.join("saved-tasks.opaal"), "action saved(amount: Number) -> Number { effects {}  return amount + 0.2 }\ntask saved = saved\n").unwrap();
+    let plan = |text: &str, output: &str| {
+        let result = project.command(
+            &[
+                "plan",
+                "--project",
+                "opaal.toml",
+                "--task",
+                "saved",
+                "--environment",
+                "offline",
+                "--input",
+                &format!("amount={text}"),
+                "--expires-in",
+                "900s",
+                "--out",
+                output,
+                "--format",
+                "digest",
+            ],
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let digest = plan("+0.10", "plan.json");
+    let alternate = plan("0.1", "alternate.json");
+    assert_ne!(digest, alternate);
+    let accepted = project.read("plan.json");
+    assert_eq!(accepted["toolchain"]["version"], "1.14.0");
+    assert_eq!(accepted["inputs"][0]["type"], "Number");
+    assert_eq!(accepted["inputs"][0]["binding"], "value");
+    assert_eq!(accepted["inputs"][0]["value"], "+0.10");
+    let run = project.run(&digest, b"", false);
+    assert!(run.status.success(), "{run:?}");
+    assert!(run.stdout.is_empty());
+    assert!(project.read("receipt.json")["primary"]["value_digest"].is_null());
+    assert_eq!(
+        project.read("audit.json")["primary"]["value_digest"],
+        json!(opaal_runtime::workflow::digest_bytes(b"0.3"))
+    );
+}
+
+#[test]
+fn prior_toolchain_plan_refuses_before_creating_evidence() {
+    let project = Project::new();
+    fs::write(project.0.join("saved-tasks.opaal"), "action saved(expected_id: String, expected_platform: String, expected_revision: String) -> Bool { effects {}  return true }\ntask saved = saved\n").unwrap();
+    project.plan("abc123");
+    let mut value = project.read("plan.json");
+    value["toolchain"]["version"] = json!("1.13.0");
+    value.as_object_mut().unwrap().remove("digest");
+    let stale = PlanArtifact::seal(value).unwrap();
+    fs::write(project.0.join("plan.json"), stale.bytes()).unwrap();
+    let direct = project.command(
+        &[
+            "execute",
+            "--plan",
+            "plan.json",
+            "--accept",
+            stale.digest(),
+            "--journal",
+            "run.jsonl",
+            "--receipt-out",
+            "receipt.json",
+        ],
+        b"",
+    );
+    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+    assert!(
+        String::from_utf8_lossy(&direct.stderr).contains("EXECUTE_STALE"),
+        "{direct:?}"
+    );
+    let run = project.run(stale.digest(), b"", false);
+    assert_eq!(run.status.code(), Some(2), "{run:?}");
+    for path in ["run.jsonl", "receipt.json", "audit.json"] {
+        assert!(!project.0.join(path).exists());
+    }
+}
+
+#[test]
 fn accepted_task_keeps_scalar_evidence_and_omits_tuple_digests() {
     for (result_type, value, expected) in [
         (
@@ -252,7 +337,7 @@ fn accepted_task_keeps_scalar_evidence_and_omits_tuple_digests() {
         fs::write(
             project.0.join("saved-tasks.opaal"),
             format!(
-                "action saved(expected_id: String, expected_platform: String, expected_revision: String) -> {result_type} {{\n    effects {{}}\n    let (count, label) = (3, \"ready\")\n    return {value}\n}}\ntask saved = saved\n",
+                "action saved(expected_id: String, expected_platform: String, expected_revision: String) -> {result_type} {{\n    effects {{}}\n    let (count, label): (Int, String) = (3, \"ready\")\n    return {value}\n}}\ntask saved = saved\n",
             ),
         )
         .unwrap();
