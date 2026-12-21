@@ -701,6 +701,67 @@ task release = ready
 }
 
 #[test]
+fn number_task_inputs_keep_the_exact_supplied_text_and_decimal_family() {
+    let manifest = parse_project_manifest(
+        Path::new("/project/opaal.toml"),
+        MANIFEST.replace(">=1.9.0", ">=1.14.0").as_bytes(),
+    )
+    .unwrap();
+    let sources = MemorySources(BTreeMap::from([(
+        PathBuf::from("/project/tasks.opaal"),
+        b"action ready(candidate: Number) -> Number { effects {}  return candidate }\ntask release = ready\n".to_vec(),
+    )]));
+    let project = load_project_program(manifest, &sources, &sources).unwrap();
+    let parameter = &project
+        .task("release")
+        .unwrap()
+        .action()
+        .callable()
+        .parameters()[0];
+    assert_eq!(parameter.value_type(), &ValueType::Number);
+    assert_eq!(
+        opaal_runtime::project::task_input_binding_forms(parameter.value_type()),
+        &["value"]
+    );
+    let authority =
+        parse_authority_document(project.manifest(), "ci", AUTHORITY.as_bytes()).unwrap();
+    let tools = parse_tool_lock(project.manifest(), "ci", LOCK.as_bytes()).unwrap();
+    let check = |text: &str| {
+        check_project(
+            &project,
+            "release",
+            "ci",
+            &authority,
+            &tools,
+            [("candidate".to_owned(), text.to_owned())],
+        )
+    };
+    for (text, expected) in [
+        ("+000.10e+0", "0.1"),
+        ("9007199254740993", "9007199254740993"),
+        ("1e6144", "1e6144"),
+        ("-0e99999", "0"),
+    ] {
+        let checked = check(text).unwrap();
+        assert_eq!(checked.inputs()["candidate"], text);
+        assert!(
+            matches!(checked.argument_values().unwrap().as_slice(), [opaal_runtime::Value::Number(number)] if number.to_string() == expected)
+        );
+    }
+    for invalid in [
+        "1e6145",
+        "1e-6144",
+        "12345678901234567890123456789012345",
+        " 1",
+        "1_0",
+        "0x10",
+        "NaN",
+    ] {
+        assert_eq!(check(invalid).unwrap_err().code(), "CHECK008");
+    }
+}
+
+#[test]
 fn tasks_inspect_but_cannot_bind_parameter_types_without_an_exact_input_spelling() {
     let manifest =
         parse_project_manifest(Path::new("/project/opaal.toml"), MANIFEST.as_bytes()).unwrap();

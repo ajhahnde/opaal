@@ -79,12 +79,17 @@ fn json_scalars_and_containers_map_onto_the_value_families() {
     assert_eq!(parse_one("true"), Value::Bool(true));
     assert_eq!(parse_one(r#""text""#), Value::string("text"));
 
-    // An integral number that fits i64 is an Int; anything else is a Float.
-    assert_eq!(parse_one("42"), Value::Int(42));
-    assert_eq!(parse_one("-7"), Value::Int(-7));
-    assert_eq!(parse_one("2.5"), parse_one("2.5"));
-    assert_eq!(parse_one("2.5").family_name(), "float");
-    assert_eq!(parse_one("42").family_name(), "int");
+    // Every JSON numeric lexeme constructs an exact Number.
+    for (text, expected) in [
+        ("42", "42"),
+        ("-7", "-7"),
+        ("2.5", "2.5"),
+        ("9007199254740993", "9007199254740993"),
+        ("1e6144", "1e6144"),
+        ("-0.0", "0"),
+    ] {
+        assert!(matches!(parse_one(text), Value::Number(number) if number.to_string() == expected));
+    }
 
     assert_eq!(
         parse_one("[1, \"two\", null]"),
@@ -136,6 +141,141 @@ fn a_malformed_document_reports_its_logical_byte_offset() {
 }
 
 #[test]
+fn stream_numeric_capture_preserves_pinned_serde_syntax_offsets_and_depth() {
+    // The pinned serde structural decoder used before the decimal change is
+    // the comparison oracle for malformed offsets and container recursion.
+    for input in [
+        "01",
+        "-01",
+        "1.",
+        "1e",
+        "1e+",
+        "--1",
+        "1-2",
+        "[1-2]",
+        "[123.4,]",
+        "{1:2}",
+        "{\"a\":1.23 x}",
+        "[\n1.25,\n@]",
+        "\"\\uD800\"",
+        "\"unterminated",
+    ] {
+        let error = serde_json::from_str::<serde_json::Value>(input).unwrap_err();
+        let line = error.line();
+        let start = if line <= 1 {
+            0
+        } else {
+            input.match_indices('\n').nth(line - 2).unwrap().0 + 1
+        };
+        let end = input[start..]
+            .find('\n')
+            .map_or(input.len(), |index| start + index);
+        let expected = (start + error.column().saturating_sub(1)).min(end);
+        assert!(
+            matches!(from_json(JsonMode::Document, document(input), AMPLE).pull(), FromJsonStep::Malformed { offset } if offset == expected),
+            "{input:?}, expected {expected}"
+        );
+    }
+    for depth in [126, 127, 128] {
+        for mixed in [false, true] {
+            let mut input = "0".to_owned();
+            for index in 0..depth {
+                input = if mixed && index % 2 == 0 {
+                    format!("{{\"x\":{input}}}")
+                } else {
+                    format!("[{input}]")
+                };
+            }
+            let baseline = serde_json::from_str::<serde_json::Value>(&input).is_ok();
+            assert_eq!(baseline, depth < 128);
+            assert_eq!(
+                matches!(
+                    from_json(JsonMode::Document, document(&input), AMPLE).pull(),
+                    FromJsonStep::Value(_)
+                ),
+                baseline
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_stream_number_offsets_match_the_original_structural_parser() {
+    let seeds = [
+        r#"[1,-2.5,3e2,{"a":"text","b":0}]"#,
+        r#"{"x":[1,2],"y":"\u1234","z":true}"#,
+        "[\n1.25,\n-0.25\n]",
+    ];
+    for seed in seeds {
+        for index in 0..=seed.len() {
+            for byte in b"01e+-.\"\\,{}[]: \n@" {
+                let mut bytes = seed.as_bytes().to_vec();
+                bytes.insert(index, *byte);
+                let input = String::from_utf8(bytes).unwrap();
+                let Err(error) = serde_json::from_str::<serde_json::Value>(&input) else {
+                    continue;
+                };
+                let start = if error.line() <= 1 {
+                    0
+                } else {
+                    input.match_indices('\n').nth(error.line() - 2).unwrap().0 + 1
+                };
+                let end = input[start..]
+                    .find('\n')
+                    .map_or(input.len(), |index| start + index);
+                let expected = (start + error.column().saturating_sub(1)).min(end);
+                let result = from_json(JsonMode::Document, document(&input), AMPLE).pull();
+                assert!(
+                    matches!(result, FromJsonStep::Malformed { offset } if offset == expected),
+                    "{input:?}: {result:?}, expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn exact_json_tokens_dont_use_user_strings_or_keys_as_numeric_metadata() {
+    let input = r#"{"$serde_json::private::Number":"2.5", "text":"1e9999 \"0\"", "value":9007199254740993.0}"#;
+    let mut parser = from_json(
+        JsonMode::Document,
+        chunks(input.as_bytes().iter().map(|byte| vec![*byte]).collect()),
+        AMPLE,
+    );
+    let FromJsonStep::Value(Value::Record(record)) = parser.pull() else {
+        panic!("expected a record")
+    };
+    assert_eq!(
+        record.get("$serde_json::private::Number"),
+        Some(&Value::string("2.5"))
+    );
+    assert_eq!(record.get("text"), Some(&Value::string("1e9999 \"0\"")));
+    assert!(
+        matches!(record.get("value"), Some(Value::Number(number)) if number.to_string() == "9007199254740993")
+    );
+    for token in [
+        "1e6145".to_owned(),
+        "1e-6144".to_owned(),
+        "12345678901234567890123456789012345".to_owned(),
+        format!("0e{}", "9".repeat(4095)),
+    ] {
+        let input = format!("[0, {token}]");
+        assert!(matches!(
+            from_json(JsonMode::Document, document(&input), AMPLE).pull(),
+            FromJsonStep::Malformed { offset: 4 }
+        ));
+    }
+    let input = r#"{"a":1,"a":2,"b":1e6145}"#;
+    assert!(
+        matches!(from_json(JsonMode::Document, document(input), AMPLE).pull(), FromJsonStep::Malformed { offset } if offset == input.find("1e6145").unwrap())
+    );
+    let input = r#"[{"a":1,"a":2},1e6145]"#;
+    assert!(
+        matches!(from_json(JsonMode::Document, document(input), AMPLE).pull(), FromJsonStep::DuplicateKey { key } if key == "a")
+    );
+}
+
+#[test]
 fn duplicate_object_keys_are_reported_as_their_own_step() {
     // Well-formed JSON, but not a well-formed Record: the record contract makes
     // a duplicate key an error at the later key, so this is not a syntax error
@@ -150,7 +290,9 @@ fn duplicate_object_keys_are_reported_as_their_own_step() {
 #[test]
 fn array_mode_yields_one_step_per_element_and_refuses_a_non_array() {
     let mut parser = from_json(JsonMode::Array, document(r#"[1, "two", null]"#), AMPLE);
-    assert!(matches!(parser.pull(), FromJsonStep::Value(Value::Int(1))));
+    assert!(
+        matches!(parser.pull(), FromJsonStep::Value(Value::Number(number)) if number.to_string() == "1")
+    );
     assert!(matches!(
         parser.pull(),
         FromJsonStep::Value(Value::String(_))
@@ -261,7 +403,10 @@ fn json_output_renders_every_encodable_family_and_refuses_the_rest() {
         Value::Int(3),
         Value::string("tuple-canary"),
     ]));
-    for value in [tuple.clone(), Value::list(vec![tuple])] {
+    for value in [
+        tuple.clone(),
+        Value::list(vec![Value::Number("0.3".parse().unwrap()), tuple]),
+    ] {
         let family = value.family_name();
         assert!(opaal_runtime::data::json_encode(&value).is_err());
         let mut writer = to_json(ValueStream::once(&value).unwrap());

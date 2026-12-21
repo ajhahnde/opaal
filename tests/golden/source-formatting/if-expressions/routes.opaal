@@ -3,7 +3,7 @@ def fail() -> Int
     throw "chosen error"
 }
 
-let result = if false {
+let result: Int = if false {
     fail()
 } else if false {
     2
@@ -16,7 +16,7 @@ if result != 3 {
 
 mut caught: Bool = false
 try {
-    let selected = if true {
+    let selected: Int = if true {
         fail()
     } else {
         0

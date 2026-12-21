@@ -218,14 +218,14 @@ try {
 #[test]
 fn slice_type_diagnostics_name_each_responsible_operand() {
     let source = OneModule {
-        source: b"let selected = false[\"first\":1.5]\n".to_vec(),
+        source: b"let selected = false[\"first\":@float(1.5)]\n".to_vec(),
     };
     let report =
         ModuleProgramLoader::new(&source, &source).analyze(Path::new("/predictable/main.opaal"));
     let expected = [
         ("SIG031", "false"),
         ("SIG032", "\"first\""),
-        ("SIG032", "1.5"),
+        ("SIG032", "@float(1.5)"),
     ];
     assert_eq!(
         report.issues().len(),
@@ -619,7 +619,7 @@ def visit(item: Any) -> Int {
     }
     return -1
 }
-let rows_with_bad_tail: Any = [(11, false), 99]
+let rows_with_bad_tail: Any = [(@int(11), false), 99]
 for (first, _) in rows_with_bad_tail {
     if first == 11 { break }
     throw "break did not leave the loop"
@@ -664,7 +664,7 @@ fn loop_bindings_use_current_values_and_resolve_generic_shapes_at_runtime() {
     let source = r#"
 def identity[T](value: T) -> T { return value }
 mut before = if true { [] } else { [1] }
-let previous = identity(before)
+let previous = identity[List[Number]](before)
 before = "changed"
 
 mut rows = [1]
@@ -680,7 +680,7 @@ for i, item in rows {
 }
 
 def first[T](rows: List[(Int, T)]) -> Int {
-    for (_, (left, _)) in rows { return left }
+    for (_, (left, _)) in rows { return @int(left) }
     return 0
 }
 let nested = first([(0, (10, 20))])
@@ -805,7 +805,7 @@ fn if_expressions_retain_expected_and_inferred_types() {
             Value::Int(1),
         ),
         (
-            "def fail() -> Int { throw 'unexpected' }\nlet value = if true || fail() { 3 } else if fail() { fail() } else { 4 }\nvalue",
+            "def fail() -> Number { throw 'unexpected' }\nlet value = if true || fail() { 3 } else if fail() { fail() } else { 4 }\nvalue",
             Value::Int(3),
         ),
         (
@@ -821,7 +821,7 @@ fn if_expressions_retain_expected_and_inferred_types() {
             Value::Int(7),
         ),
         (
-            "def pick(flag: Bool, x: Any) -> Int { let picked: Int = if flag { 1 } else { x }; return picked }\npick(true, 'unused') + pick(false, 7)",
+            "def pick(flag: Bool, x: Any) -> Int { let picked: Int = if flag { 1 } else { x }; return picked }\npick(true, 'unused') + pick(false, @int(7))",
             Value::Int(8),
         ),
     ] {
@@ -900,7 +900,7 @@ fn if_expression_checks_all_known_arms_and_reports_the_original_spans() {
         if secondary == "37" {
             assert_eq!(
                 diagnostic.message(),
-                "if expression arm supplies `String`, expected `Int`"
+                "if expression arm supplies `String`, expected `Number`"
             );
         }
     }
@@ -914,7 +914,7 @@ fn match_expressions_select_and_type_only_one_runtime_result() {
             Value::Int(5),
         ),
         (
-            "enum Choice { Selected(Int), Empty }\nlet x = Choice::Selected(2)\nlet answer = match x { Choice::Selected(1) => { 1 }; Choice::Selected(n) => { n }; Choice::Empty => { 0 } }\nanswer",
+            "enum Choice { Selected(Int), Empty }\nlet x = Choice::Selected(2)\nlet answer: Int = match x { Choice::Selected(1) => { 1 }; Choice::Selected(n) => { n }; Choice::Empty => { 0 } }\nanswer",
             Value::Int(2),
         ),
         (
@@ -922,7 +922,7 @@ fn match_expressions_select_and_type_only_one_runtime_result() {
             Value::Bool(true),
         ),
         (
-            "def fail() -> Int { throw 'skipped' }\nlet result = match 1 { n if n == 0 => { fail() }; n => { n + 4 } }\nresult",
+            "def fail() -> Number { throw 'skipped' }\nlet result = match 1 { n if n == 0 => { fail() }; n => { n + 4 } }\nresult",
             Value::Int(5),
         ),
         (

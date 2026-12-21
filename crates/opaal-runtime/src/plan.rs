@@ -32,7 +32,7 @@ use crate::command::{
 };
 use crate::eval::{
     EvalLimits, EvaluationPolicy, ExpandedWord, ReservedCommandDetails, RuntimeError,
-    RuntimeErrorKind, evaluate_closure_argument_with_binding_types,
+    RuntimeErrorKind, analyze_raw_pipeline, evaluate_closure_argument_with_binding_types,
     expand_spread_with_context_and_policy, expand_word_with_context_and_policy,
 };
 use crate::help::{HelpCatalog, HelpSnapshot, render_help};
@@ -919,6 +919,7 @@ pub fn plan_pipeline_with_options(
     options: &SessionOptions,
 ) -> Result<ExecutionPlan, RuntimeError> {
     let mut child_starts = ChildStartBudget::per_submission();
+    let binding_types = analyze_raw_pipeline(pipeline, source, scope)?;
     plan_pipeline_with_options_and_binding_types(
         pipeline,
         cwd,
@@ -928,7 +929,7 @@ pub fn plan_pipeline_with_options(
         registry,
         probe,
         options,
-        Arc::new(RuntimeBindingTypes::default()),
+        binding_types,
         EvalLimits::default().evaluation_policy(),
         &mut child_starts,
     )

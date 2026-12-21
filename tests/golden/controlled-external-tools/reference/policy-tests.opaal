@@ -53,3 +53,20 @@ def test_inconsistent() -> Bool
     }
     return false
 }
+
+
+def test_integral_finding() -> Bool
+{
+    let report = policy::checked(1, { comments: [{ code: 2.086e3, level: "info" }] }, manifest())
+    return (!report.passed && report.findings == 1)
+}
+
+def test_fractional_finding() -> Bool
+{
+    try {
+        let report = policy::checked(1, { comments: [{ code: 2086.5, level: "info" }] }, manifest())
+    } catch error {
+        return (error.message == "Invalid checker finding.")
+    }
+    return false
+}

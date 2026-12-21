@@ -13,11 +13,12 @@ pub enum ExpressionIntrinsic {
     Float,
     Glob,
     Int,
+    Number,
 }
 
 impl ExpressionIntrinsic {
     /// Every expression intrinsic in deterministic name order.
-    pub const ALL: [Self; 4] = [Self::Env, Self::Float, Self::Glob, Self::Int];
+    pub const ALL: [Self; 5] = [Self::Env, Self::Float, Self::Glob, Self::Int, Self::Number];
 
     /// Resolves one exact intrinsic registry name without a prefix.
     #[must_use]
@@ -27,8 +28,13 @@ impl ExpressionIntrinsic {
             "float" => Some(Self::Float),
             "glob" => Some(Self::Glob),
             "int" => Some(Self::Int),
+            "number" => Some(Self::Number),
             _ => None,
         }
+    }
+
+    pub(crate) fn legacy_lookup(name: &str) -> Option<Self> {
+        Self::lookup(name).filter(|intrinsic| *intrinsic != Self::Number)
     }
 
     /// The exact intrinsic registry name without a prefix.
@@ -39,6 +45,7 @@ impl ExpressionIntrinsic {
             Self::Float => "float",
             Self::Glob => "glob",
             Self::Int => "int",
+            Self::Number => "number",
         }
     }
 
@@ -48,7 +55,7 @@ impl ExpressionIntrinsic {
         match self {
             Self::Env => "name",
             Self::Glob => "pattern",
-            Self::Int | Self::Float => "value",
+            Self::Int | Self::Float | Self::Number => "value",
         }
     }
 
@@ -66,6 +73,7 @@ impl ExpressionIntrinsic {
             Self::Float => ValueType::Float,
             Self::Glob => ValueType::List(Box::new(ValueType::Path)),
             Self::Int => ValueType::Int,
+            Self::Number => ValueType::Number,
         }
     }
 
@@ -78,7 +86,7 @@ impl ExpressionIntrinsic {
                 value_type,
                 ValueType::Any | ValueType::String | ValueType::Path
             ),
-            Self::Int | Self::Float => {
+            Self::Int | Self::Float | Self::Number => {
                 matches!(value_type, ValueType::Any) || value_type.is_numeric()
             }
         }
@@ -90,7 +98,7 @@ impl ExpressionIntrinsic {
         match self {
             Self::Env => "String",
             Self::Glob => "String | Path",
-            Self::Int | Self::Float => "Int | Float",
+            Self::Int | Self::Float | Self::Number => "Number | Int | Float",
         }
     }
 
@@ -104,8 +112,11 @@ impl ExpressionIntrinsic {
             Self::Glob => {
                 "Matches an explicit filesystem pattern and returns sorted native Path values."
             }
-            Self::Int => "Converts an Int or Float value to Int by truncating toward zero.",
-            Self::Float => "Converts an Int or Float value to Float.",
+            Self::Int => "Converts a numeric value to Int by truncating toward zero.",
+            Self::Float => "Converts a numeric value to Float.",
+            Self::Number => {
+                "Converts a numeric value to Number, rounding a Float to 34 significant decimal digits."
+            }
         }
     }
 
@@ -117,6 +128,7 @@ impl ExpressionIntrinsic {
             Self::Glob => Err(OperationError::HostContextRequired { operation: "glob" }),
             Self::Int => operation::to_int(value),
             Self::Float => operation::to_float(value),
+            Self::Number => operation::to_number(value),
         }
     }
 }
@@ -181,12 +193,13 @@ impl Builtin {
         "builtin intrinsic calls do not accept explicit type arguments";
 
     /// Builtins in deterministic source spelling order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Args,
         Self::Intrinsic(ExpressionIntrinsic::Env),
         Self::Intrinsic(ExpressionIntrinsic::Float),
         Self::Intrinsic(ExpressionIntrinsic::Glob),
         Self::Intrinsic(ExpressionIntrinsic::Int),
+        Self::Intrinsic(ExpressionIntrinsic::Number),
         Self::Status,
     ];
 
@@ -210,6 +223,7 @@ impl Builtin {
             Self::Intrinsic(ExpressionIntrinsic::Float) => "@float",
             Self::Intrinsic(ExpressionIntrinsic::Glob) => "@glob",
             Self::Intrinsic(ExpressionIntrinsic::Int) => "@int",
+            Self::Intrinsic(ExpressionIntrinsic::Number) => "@number",
         }
     }
 

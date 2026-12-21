@@ -50,7 +50,7 @@ fn ints(values: &[i64]) -> ValueStream {
 
 #[test]
 fn each_maps_every_item() {
-    let (file, closure) = built("{|x| x * 2}");
+    let (file, closure) = built("{|x: Int| x * 2}");
     let limits = EvalLimits::default();
     let mut env = Environment::new();
     let mut mapper = each(
@@ -69,7 +69,7 @@ fn each_maps_every_item() {
 
 #[test]
 fn each_is_lazy_over_an_unbounded_source() {
-    let (file, closure) = built("{|x| x + 1}");
+    let (file, closure) = built("{|x: Int| x + 1}");
     let limits = EvalLimits::default();
     let mut env = Environment::new();
     let pulls = Rc::new(Cell::new(0_i64));
@@ -296,7 +296,7 @@ fn where_reports_a_non_boolean_predicate() {
     );
     assert!(matches!(
         filter.pull(),
-        WhereStep::PredicateNotBool { actual: "int" }
+        WhereStep::PredicateNotBool { actual: "number" }
     ));
     // The step latches.
     assert!(matches!(filter.pull(), WhereStep::End));

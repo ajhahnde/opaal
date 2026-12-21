@@ -247,9 +247,11 @@ fn cell(
     buffer: &mut Vec<u8>,
 ) -> std::io::Result<Cell> {
     let alignment = match value {
-        Value::Int(_) | Value::Float(_) | Value::Duration(_) | Value::ByteSize(_) => {
-            Alignment::Right
-        }
+        Value::Int(_)
+        | Value::Float(_)
+        | Value::Number(_)
+        | Value::Duration(_)
+        | Value::ByteSize(_) => Alignment::Right,
         _ => Alignment::Left,
     };
     let text = if tuple {

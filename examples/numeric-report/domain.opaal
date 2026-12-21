@@ -3,7 +3,8 @@ import std::math
 def fail() -> Float
 {
     try {
-        return math::sqrt(-1.0)
+        let invalid: Float = -1.0
+        return math::sqrt(invalid)
     } catch error {
         throw error
     }

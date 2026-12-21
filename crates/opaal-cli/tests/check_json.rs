@@ -222,7 +222,7 @@ fn known_bad_loop_element_points_to_the_tuple_pattern() {
     assert_eq!(diagnostics[0]["range"], json!({"start": 4, "end": 17}));
     assert_eq!(
         diagnostics[0]["primary_message"],
-        "this pattern cannot match `Int`"
+        "this pattern cannot match `Number`"
     );
 }
 

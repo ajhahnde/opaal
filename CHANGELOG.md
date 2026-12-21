@@ -4,6 +4,33 @@ All notable changes to OPAAL are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Use decimal Number as the default numeric type, with exact input, 34 significant
+  digits, nearest-even arithmetic, and checked finite magnitude. Number can be
+  used in task inputs and all eight scalar math operations.
+- Convert numeric values with `@number`, `@int`, and `@float`. Exactly integral
+  Number values can be used in list and string positions, ranges, and take/drop
+  counts.
+
+### Changed
+
+- Number is an independent value and type. Numeric literals use compatible Int
+  or Float context when available, and stored values retain their families.
+  Int and Number arithmetic promotes Int exactly. Float and Number arithmetic
+  requires an explicit conversion. Equality and ordering compare all three
+  families exactly.
+- Untyped JSON numeric tokens decode to Number. JSON output uses canonical
+  decimal notation for Number and retains the existing typed encodings for Int
+  and Float. Typed TOML continues to decode its concrete numeric families.
+- The Rust runtime adds `Value::Number`, checked decimal constructors and error
+  reasons, and `ExpressionIntrinsic::Number`. Exhaustive `ModuleTypeError`
+  matches need `NumberLiteral`, and the builtin registry array lengths change.
+  See the [Rust migration notes](crates/README.md#decimal-number).
+- Prepare and accept new plans with OPAAL 1.14.0 after migrating numeric source
+  and inputs. Existing audit receipts retain their historical toolchain identity.
+
+
 ## [1.13.0]
 
 ### Added

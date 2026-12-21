@@ -2181,6 +2181,7 @@ pub fn task_input_binding_forms(value_type: &ValueType) -> &'static [&'static st
         | ValueType::Bool
         | ValueType::Int
         | ValueType::Float
+        | ValueType::Number
         | ValueType::String
         | ValueType::Bytes
         | ValueType::Duration
@@ -2399,6 +2400,10 @@ impl ProjectCheck {
                     )
                     .map(RuntimeValue::from)
                     .map_err(|error| ProjectError::new("CHECK008", error.to_string()))?,
+                    ValueType::Number => text
+                        .parse::<crate::DecimalNumber>()
+                        .map(RuntimeValue::Number)
+                        .map_err(|error| ProjectError::new("CHECK008", error.message()))?,
                     ValueType::String => RuntimeValue::string(text),
                     ValueType::Bytes => RuntimeValue::bytes(
                         decode_base64url_nopad(text)
@@ -2600,6 +2605,10 @@ pub fn validate_input_text(value_type: &ValueType, value: &str) -> Result<(), &'
         ValueType::Bool if matches!(value, "true" | "false") => Ok(()),
         ValueType::Int if value.parse::<i64>().is_ok() => Ok(()),
         ValueType::Float if value.parse::<f64>().is_ok_and(|number| number.is_finite()) => Ok(()),
+        ValueType::Number => value
+            .parse::<crate::DecimalNumber>()
+            .map(|_| ())
+            .map_err(crate::DecimalNumberError::message),
         ValueType::String => Ok(()),
         ValueType::Bytes if is_base64url_nopad(value) => Ok(()),
         ValueType::Path if !value.contains('\0') => Ok(()),
@@ -2626,7 +2635,6 @@ pub fn validate_input_text(value_type: &ValueType, value: &str) -> Result<(), &'
         | ValueType::Duration
         | ValueType::ByteSize => Err("value has invalid canonical text"),
         ValueType::Any
-        | ValueType::Number
         | ValueType::List(_)
         | ValueType::Tuple(_)
         | ValueType::Unknown

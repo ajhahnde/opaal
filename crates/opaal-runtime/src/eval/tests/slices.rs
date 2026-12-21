@@ -88,7 +88,7 @@ fn fixed_windows_meter_only_the_selected_list_or_required_string_prefix() {
                     .with_collection_items(u64::MAX)
                     .with_collection_bytes(u64::MAX);
                 assert!(matches!(run(&mut measured), Ok(value) if value == expected));
-                assert_eq!(measured.used(), 4 + work);
+                assert_eq!(measured.used(), 8 + work);
                 assert_eq!(measured.collection_items(), items);
                 assert_eq!(measured.collection_bytes(), bytes as u64);
                 let mut exact = ResourceBudget::steps(measured.used())
@@ -158,7 +158,7 @@ fn slice_operand_evaluation_precedes_ordered_family_and_interval_checks() {
                 Value::string("private-text"),
                 "-2:false",
                 "false",
-                "Int endpoint",
+                "Int or integral Number endpoint",
             ),
             (Value::string("é🙂"), "-2:-1", "-2", "negative"),
             (Value::string("é🙂"), "0:-1", "-1", "negative"),

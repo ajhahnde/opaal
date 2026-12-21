@@ -1753,9 +1753,9 @@
       "hex": "7b22756e6b6e6f776e223a7b2263726564656e7469616c2d63616e617279223a312c2263726564656e7469616c2d63616e617279223a327d7d"
     },
     {
-      "name": "nonfinite",
+      "name": "unrepresentable-decimal",
       "expect": "error",
-      "hex": "7b22756e6b6e6f776e223a31653939397d"
+      "hex": "7b22756e6b6e6f776e223a3165363134357d"
     }
   ]
 }

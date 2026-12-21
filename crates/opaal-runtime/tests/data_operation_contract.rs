@@ -77,7 +77,7 @@ fn value(source: &str) -> Value {
 fn map_filter_fold_reuse_ordinary_bindings_and_preserve_order() {
     assert_eq!(
         value(
-            "let amount = 3\nlet transform = {|x: Int| -> Int x + amount}\nlist::map([2, 1, 2], transform)"
+            "let amount: Int = 3\nlet transform = {|x: Int| -> Int x + amount}\nlist::map([2, 1, 2], transform)"
         ),
         Value::list(vec![Value::Int(5), Value::Int(4), Value::Int(5)])
     );
@@ -91,7 +91,7 @@ fn map_filter_fold_reuse_ordinary_bindings_and_preserve_order() {
     );
     assert_eq!(
         value(
-            "let input = [1, 2]\nlet output = list::map[Int, List[Int]](input, {|x| [x, x]})\n[input, output]"
+            "let input: List[Int] = [1, 2]\nlet output = list::map[Int, List[Int]](input, {|x| [x, x]})\n[input, output]"
         ),
         Value::list(vec![
             Value::list(vec![Value::Int(1), Value::Int(2)]),
@@ -165,7 +165,7 @@ fn inline_map_infers_from_the_input_and_checked_value_body() {
     );
     assert_eq!(
         value(
-            "import std::outcome as outcome\ndef wrap(x: Int) -> outcome::Result[Int, String] { return outcome::Result::Ok(x) }\nlet values = list::map([1, 2], {|x| wrap(x)})\nmatch values[1] { outcome::Result::Ok(x) => { x }; outcome::Result::Err(e) => { 0 } }"
+            "import std::outcome as outcome\ndef wrap(x: Int) -> outcome::Result[Int, String] { return outcome::Result::Ok(x) }\nlet values = list::map([@int(1), @int(2)], {|x| wrap(x)})\nmatch values[1] { outcome::Result::Ok(x) => { x }; outcome::Result::Err(e) => { @int(0) } }"
         ),
         Value::Int(2),
     );
@@ -233,10 +233,11 @@ fn inline_map_preserves_evidence_boundaries_and_existing_diagnostics() {
         );
     }
     assert_eq!(
-        value("let result: List[Int] = list::map([1], {|x| x + 1})\nresult"),
+        value("let result: List[Int] = list::map([1], {|x: Int| x + 1})\nresult"),
         Value::list(vec![Value::Int(2)]),
     );
-    let program = load("let result: List[String] = list::map([1], {|x| x + 1})\nresult");
+    assert!(try_load("let result: List[String] = list::map([1], {|x| x + 1})\nresult").is_err());
+    let program = load("let result: List[String] = list::map([1], {|x| -> Any x + 1})\nresult");
     let result = execute(
         &program,
         EvalLimits::pure_opaal(CancellationToken::never(), ResourceBudget::default()),
@@ -541,7 +542,7 @@ fn interactive_runtime_preflight_rejects_both_action_kinds_without_host_refusal(
 #[test]
 fn interactive_runtime_uses_complete_evidence_and_preserves_empty_any_ambiguity() {
     assert_eq!(
-        direct_value("list::map([1, 2], {|x| -> Int x + 1})"),
+        direct_value("list::map([1, 2], {|x: Int| -> Int x + 1})"),
         Value::list(vec![Value::Int(2), Value::Int(3)])
     );
     assert_eq!(
@@ -811,7 +812,7 @@ fn natural_and_keyed_sort_are_stable_and_validate_the_ordered_relation() {
     );
     assert_eq!(
         value(
-            "let items = [{ k: 2, id: 'a' }, { k: 1, id: 'b' }, { k: 2, id: 'c' }]\nlet sorted = list::sort_by[Record, Int](items, {|x: Record| -> Int x.k})\nlist::map[Record, String](sorted, {|x: Record| -> String x.id})"
+            "let items = [{ k: @int(2), id: 'a' }, { k: @int(1), id: 'b' }, { k: @int(2), id: 'c' }]\nlet sorted = list::sort_by[Record, Int](items, {|x: Record| -> Int x.k})\nlist::map[Record, String](sorted, {|x: Record| -> String x.id})"
         ),
         Value::list(vec![
             Value::string("b"),
@@ -837,7 +838,7 @@ fn natural_and_keyed_sort_are_stable_and_validate_the_ordered_relation() {
         "list::sort[Record]([])",
         "list::sort[List[Bool]]([])",
         "list::sort([])",
-        "list::sort([1, 1.0])",
+        "list::sort([@int(1), @float(1.0)])",
         "list::sort_by[Int, Bool]([], {|x| true})",
         "list::sort_by[Int, Int]([], {|x, y| 0})",
         "def unordered[X](items: List[X]) -> List[X] { list::sort[X](items) }",

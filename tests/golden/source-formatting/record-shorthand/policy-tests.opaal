@@ -4,7 +4,7 @@ export {test_value}
 def test_value() -> Bool
 {
     let name = 'api'
-    let port = 5
+    let port: Int = 5
     let server = Server {name, port}
     let Server {name: label, port: selected} = server
     return selected == 5

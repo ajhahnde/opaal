@@ -8,21 +8,28 @@ def percentage(done: Float, total: Float) -> Float
 
 export def build() -> Record
 {
+    let delta: Int = -3
+    let scale: Float = 81.0
+    let low: Int = 4
+    let high: Int = 9
+    let floor: Float = 2.7
+    let ceil: Float = 2.1
     return ({
         percent: percentage(37.0, 40.0),
-        delta: math::abs(-3),
-        scale: math::sqrt(81.0),
-        low: math::min(4, 9),
-        high: math::max(4, 9),
-        floor: math::floor(2.7),
-        ceil: math::ceil(2.1),
+        delta: math::abs(delta),
+        scale: math::sqrt(scale),
+        low: math::min(low, high),
+        high: math::max(low, high),
+        floor: math::floor(floor),
+        ceil: math::ceil(ceil),
     })
 }
 
 export def fallback() -> Float
 {
     try {
-        return math::sqrt(-1.0)
+        let invalid: Float = -1.0
+        return math::sqrt(invalid)
     } catch error {
         return 0.0
     }

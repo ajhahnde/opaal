@@ -7,18 +7,23 @@ use support::{load, try_load};
 
 #[test]
 fn checker_help_and_catalog_share_exact_numeric_signatures_without_execution() {
-    let program = load("def fail() -> Float { return math::sqrt(-1.0) }");
+    let program = load("def fail() -> Float { return math::sqrt(@float(-1.0)) }");
     let catalog = ModuleHelpCatalog::snapshot(&program);
     let expected = [
         (
             "abs",
-            vec!["(value: Int) -> Int", "(value: Float) -> Float"],
+            vec![
+                "(value: Int) -> Int",
+                "(value: Float) -> Float",
+                "(value: Number) -> Number",
+            ],
         ),
         (
             "min",
             vec![
                 "(left: Int, right: Int) -> Int",
                 "(left: Float, right: Float) -> Float",
+                "(left: Number, right: Number) -> Number",
             ],
         ),
         (
@@ -26,6 +31,7 @@ fn checker_help_and_catalog_share_exact_numeric_signatures_without_execution() {
             vec![
                 "(left: Int, right: Int) -> Int",
                 "(left: Float, right: Float) -> Float",
+                "(left: Number, right: Number) -> Number",
             ],
         ),
         (
@@ -33,12 +39,25 @@ fn checker_help_and_catalog_share_exact_numeric_signatures_without_execution() {
             vec![
                 "(value: Int, min: Int, max: Int) -> Int",
                 "(value: Float, min: Float, max: Float) -> Float",
+                "(value: Number, min: Number, max: Number) -> Number",
             ],
         ),
-        ("floor", vec!["(value: Float) -> Float"]),
-        ("ceil", vec!["(value: Float) -> Float"]),
-        ("round", vec!["(value: Float) -> Float"]),
-        ("sqrt", vec!["(value: Float) -> Float"]),
+        (
+            "floor",
+            vec!["(value: Float) -> Float", "(value: Number) -> Number"],
+        ),
+        (
+            "ceil",
+            vec!["(value: Float) -> Float", "(value: Number) -> Number"],
+        ),
+        (
+            "round",
+            vec!["(value: Float) -> Float", "(value: Number) -> Number"],
+        ),
+        (
+            "sqrt",
+            vec!["(value: Float) -> Float", "(value: Number) -> Number"],
+        ),
     ];
     for (name, signatures) in expected {
         let entry = catalog

@@ -1,8 +1,8 @@
 # OPAAL Tree-sitter grammar
 
 This grammar provides syntax trees, highlights, and symbol tags for `.opaal`
-buffers. It targets the syntax available in OPAAL 1.13. Highlighting covers
-prefixed expression builtins such as `@status` and `@int(...)`, built-in types,
+buffers. It targets the syntax available in OPAAL 1.14. Highlighting covers
+prefixed expression builtins such as `@status`, `@int(...)`, and `@number(...)`, built-in types,
 and built-in commands. The OPAAL CLI and language server remain authoritative
 for validation and diagnostics.
 

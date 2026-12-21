@@ -1,6 +1,6 @@
 # Repository checks with a pinned native tool
 
-The example projects require OPAAL `>=1.13.0,<2.0.0`. The saved route works on
+The example projects require OPAAL `>=1.14.0,<2.0.0`. The saved route works on
 macOS arm64, Linux x86_64 and Linux AArch64. Live native execution requires
 Linux x86_64 or AArch64 and an independently qualified ShellCheck executable.
 Setup never installs, discovers, downloads or launches a checker.

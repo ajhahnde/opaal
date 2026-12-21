@@ -1,6 +1,6 @@
 type Server={name:String,port:Int}
 let name='api'
-let port=8080
+let port:Int=8080
 let fields={name,port:port}
 let server=Server{name, # 界🙂
 port}

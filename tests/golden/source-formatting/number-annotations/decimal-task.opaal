@@ -1,0 +1,11 @@
+export { summarize }
+
+action summarize(amount: Number) -> Number
+{
+    effects {
+    }
+
+    return amount * 3
+}
+
+task summarize = summarize

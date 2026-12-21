@@ -39,6 +39,7 @@ use crate::command::{
 };
 use crate::documentation::Documentation;
 use crate::intrinsic::{Builtin, ExpressionIntrinsic};
+use crate::numeric_literal::NumericLiteral;
 use crate::operation::{
     OperationDescriptor, OperationInputType, StandardOperation, standard_operation,
     standard_operations,
@@ -1573,6 +1574,8 @@ struct ModuleNames {
     reference_indices: HashMap<Span, usize>,
     visible: Vec<ModuleVisibleBinding>,
     reassigned: BTreeSet<usize>,
+    type_changing_assignments: BTreeSet<usize>,
+    outer_type_changing_assignments: BTreeSet<String>,
 }
 
 impl ModuleNames {
@@ -1833,7 +1836,14 @@ impl ModuleNameRegistry {
             if control.is_cancelled() {
                 return Ok(registry);
             }
-            let (references, visible, reassigned, mut reference_errors) = ReferenceResolver::new(
+            let ReferenceResolver {
+                references,
+                visible,
+                reassigned,
+                type_changing_assignments,
+                errors: mut reference_errors,
+                ..
+            } = ReferenceResolver::new(
                 entry,
                 &registry,
                 aliases,
@@ -1849,6 +1859,7 @@ impl ModuleNameRegistry {
             names.set_references(references);
             names.visible = visible;
             names.reassigned = reassigned;
+            names.type_changing_assignments = type_changing_assignments;
         }
 
         if errors.is_empty() {
@@ -1871,7 +1882,7 @@ pub enum ValueType {
     Bool,
     Int,
     Float,
-    /// An exact integer or finite floating-point value in its original family.
+    /// An independent finite decimal value.
     Number,
     String,
     Bytes,
@@ -1899,12 +1910,12 @@ impl ValueType {
         matches!(self, Self::Int | Self::Float | Self::Number)
     }
 
-    pub(crate) fn contains_number(&self) -> bool {
+    pub(crate) fn contains_numeric(&self) -> bool {
         match self {
-            Self::Number => true,
-            Self::List(element) => element.contains_number(),
+            Self::Int | Self::Float | Self::Number => true,
+            Self::List(element) => element.contains_numeric(),
             Self::Nominal { arguments, .. } | Self::Tuple(arguments) => {
-                arguments.iter().any(Self::contains_number)
+                arguments.iter().any(Self::contains_numeric)
             }
             _ => false,
         }
@@ -1928,8 +1939,7 @@ impl ValueType {
 
     /// Whether this resolved type admits one runtime value.
     ///
-    /// `Any` accepts every value, `Number` accepts integers and floats, and
-    /// `List[T]` recursively checks every element.
+    /// `Any` accepts every value, and `List[T]` recursively checks every element.
     /// No numeric, text, path, or callable-family conversion is attempted.
     #[must_use]
     pub fn accepts(&self, value: &Value) -> bool {
@@ -1938,8 +1948,9 @@ impl ValueType {
             (Self::EmptyList, Value::List(values)) => values.is_empty(),
             (Self::Null, Value::Null) => true,
             (Self::Bool, Value::Bool(_)) => true,
-            (Self::Int | Self::Number, Value::Int(_)) => true,
-            (Self::Float | Self::Number, Value::Float(_)) => true,
+            (Self::Int, Value::Int(_)) => true,
+            (Self::Float, Value::Float(_)) => true,
+            (Self::Number, Value::Number(_)) => true,
             (Self::String, Value::String(_)) => true,
             (Self::Bytes, Value::Bytes(_)) => true,
             (Self::Path, Value::Path(_)) => true,
@@ -1977,7 +1988,6 @@ impl ValueType {
     pub(crate) fn accepts_type(&self, actual: &Self) -> bool {
         match (self, actual) {
             (Self::Any | Self::Unknown, _) | (_, Self::Unknown) => true,
-            (Self::Number, Self::Int | Self::Float) => true,
             (Self::List(_), Self::EmptyList) => true,
             (Self::List(expected), Self::List(actual)) => expected.accepts_type(actual),
             (Self::Tuple(expected), Self::Tuple(actual)) => {
@@ -2057,26 +2067,26 @@ pub(crate) fn substitute_type(
     value_type: &ValueType,
     substitutions: &BTreeMap<String, ValueType>,
 ) -> ValueType {
+    substitute_type_in_context(value_type, substitutions, None)
+}
+
+fn substitute_type_in_context(
+    value_type: &ValueType,
+    substitutions: &BTreeMap<String, ValueType>,
+    partial: Option<&BTreeMap<String, ValueType>>,
+) -> ValueType {
+    let resolve = |ty: &ValueType| substitute_type_in_context(ty, substitutions, partial);
     match value_type {
         ValueType::TypeParameter(name) => substitutions
             .get(name)
+            .or_else(|| partial?.get(name).filter(|ty| ty.contains_numeric()))
             .cloned()
             .unwrap_or_else(|| value_type.clone()),
-        ValueType::List(element) => {
-            ValueType::List(Box::new(substitute_type(element, substitutions)))
-        }
-        ValueType::Tuple(elements) => ValueType::Tuple(
-            elements
-                .iter()
-                .map(|element| substitute_type(element, substitutions))
-                .collect(),
-        ),
+        ValueType::List(element) => ValueType::List(Box::new(resolve(element))),
+        ValueType::Tuple(elements) => ValueType::Tuple(elements.iter().map(resolve).collect()),
         ValueType::Nominal { id, arguments } => ValueType::Nominal {
             id: id.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| substitute_type(argument, substitutions))
-                .collect(),
+            arguments: arguments.iter().map(resolve).collect(),
         },
         _ => value_type.clone(),
     }
@@ -2098,11 +2108,28 @@ pub(crate) fn has_unbound_type_parameters(
     }
 }
 
+fn arithmetic_operator(operator: BinaryOperator) -> bool {
+    matches!(
+        operator,
+        BinaryOperator::Add
+            | BinaryOperator::Subtract
+            | BinaryOperator::Multiply
+            | BinaryOperator::Divide
+            | BinaryOperator::Remainder
+    )
+}
+
 pub(crate) fn single_value_expression(chain: &ConditionalChain) -> Option<&Expression> {
     match single_stage(chain)?.kind() {
         StageKind::Expression(expression) => Some(expression),
         _ => None,
     }
+}
+
+pub(crate) fn is_compound_assignment(assignment: &opaal_syntax::Assignment) -> bool {
+    matches!(assignment.value.kind(), ExpressionKind::Binary(binary)
+        if binary.left.span() == assignment.target.span
+            && binary.operator.span().end() - binary.operator.span().start() == 2)
 }
 
 fn has_contextual_comprehension(expression: &Expression) -> bool {
@@ -2185,6 +2212,80 @@ fn inline_map_callback(argument: &Expression) -> Option<(&Closure, &opaal_syntax
         .then_some((closure, parameter))
 }
 
+// Unknown is an unconstrained slot, never a concrete generic substitution.
+// Keep conflicting fixed witnesses for ordinary argument admission to reject.
+fn merge_independent_type(witness: &mut ValueType, actual: ValueType, control: &AnalysisControl) {
+    if control.is_cancelled() {
+        return;
+    }
+    match (witness, actual) {
+        (_, ValueType::Unknown | ValueType::Any | ValueType::EmptyList) => {}
+        (slot @ ValueType::Unknown, actual) => *slot = actual,
+        (ValueType::Tuple(slots), ValueType::Tuple(actual)) if slots.len() == actual.len() => {
+            for (slot, actual) in slots.iter_mut().zip(actual) {
+                merge_independent_type(slot, actual, control);
+            }
+        }
+        (ValueType::List(slot), ValueType::List(actual)) => {
+            merge_independent_type(slot, *actual, control)
+        }
+        (
+            ValueType::Nominal { id, arguments },
+            ValueType::Nominal {
+                id: actual_id,
+                arguments: actual,
+            },
+        ) if *id == actual_id && arguments.len() == actual.len() => {
+            for (slot, actual) in arguments.iter_mut().zip(actual) {
+                merge_independent_type(slot, actual, control);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_independent_type(
+    template: &ValueType,
+    actual: ValueType,
+    partial: &mut BTreeMap<String, ValueType>,
+    control: &AnalysisControl,
+) {
+    if control.is_cancelled() {
+        return;
+    }
+    match (template, actual) {
+        (ValueType::TypeParameter(name), actual) => {
+            merge_independent_type(
+                partial.entry(name.clone()).or_insert(ValueType::Unknown),
+                actual,
+                control,
+            );
+        }
+        (ValueType::List(template), ValueType::List(actual)) => {
+            collect_independent_type(template, *actual, partial, control);
+        }
+        (ValueType::Tuple(templates), ValueType::Tuple(actual))
+            if templates.len() == actual.len() =>
+        {
+            for (template, actual) in templates.iter().zip(actual) {
+                collect_independent_type(template, actual, partial, control);
+            }
+        }
+        (
+            ValueType::Nominal { id, arguments },
+            ValueType::Nominal {
+                id: actual_id,
+                arguments: actual,
+            },
+        ) if *id == actual_id && arguments.len() == actual.len() => {
+            for (template, actual) in arguments.iter().zip(actual) {
+                collect_independent_type(template, actual, partial, control);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn unify_type(
     expected: &ValueType,
     actual: &ValueType,
@@ -2197,13 +2298,6 @@ pub(crate) fn unify_type(
         (ValueType::TypeParameter(_), actual) if actual.has_incomplete_tuple_evidence() => true,
         (ValueType::TypeParameter(name), actual) => match substitutions.get(name) {
             Some(previous) if previous == actual => true,
-            Some(previous) if previous.contains_number() || actual.contains_number() => {
-                let Some(merged) = merge_number_evidence(previous, actual) else {
-                    return false;
-                };
-                substitutions.insert(name.clone(), merged);
-                true
-            }
             Some(_) => false,
             None => {
                 substitutions.insert(name.clone(), actual.clone());
@@ -2236,27 +2330,7 @@ pub(crate) fn unify_type(
                 .all(|(expected, actual)| unify_type(expected, actual, substitutions))
         }
         (ValueType::Any, _) | (_, ValueType::Any) => true,
-        (ValueType::Number, actual) => actual.is_numeric(),
         _ => expected == actual,
-    }
-}
-
-fn merge_number_evidence(left: &ValueType, right: &ValueType) -> Option<ValueType> {
-    match (left, right) {
-        _ if left == right => Some(left.clone()),
-        (ValueType::Number, ty) | (ty, ValueType::Number) if ty.is_numeric() => {
-            Some(ValueType::Number)
-        }
-        (ValueType::List(left), ValueType::List(right)) => {
-            merge_number_evidence(left, right).map(|element| ValueType::List(Box::new(element)))
-        }
-        (ValueType::Tuple(left), ValueType::Tuple(right)) if left.len() == right.len() => left
-            .iter()
-            .zip(right)
-            .map(|(left, right)| merge_number_evidence(left, right))
-            .collect::<Option<_>>()
-            .map(ValueType::Tuple),
-        _ => None,
     }
 }
 
@@ -4096,6 +4170,7 @@ pub(crate) enum MatchDomain {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ExpressionTypes {
+    numeric_literals: BTreeMap<(usize, usize), NumericLiteral>,
     results: BTreeMap<(usize, usize), ValueType>,
     match_domains: BTreeMap<(usize, usize), MatchDomain>,
     call_arguments: BTreeMap<(usize, usize), Vec<ValueType>>,
@@ -4135,6 +4210,7 @@ pub(crate) struct ReplTypeSource {
 #[derive(Clone, Copy)]
 pub(crate) enum InteractiveScope<'a> {
     Live(&'a crate::ScopeStack),
+    Runtime(&'a crate::ScopeStack),
     Captured {
         scope: &'a crate::ScopeStack,
         untyped_mutable: &'a BTreeSet<String>,
@@ -4145,7 +4221,7 @@ pub(crate) enum InteractiveScope<'a> {
 impl<'a> InteractiveScope<'a> {
     fn scope(self) -> Option<&'a crate::ScopeStack> {
         match self {
-            Self::Live(scope) | Self::Captured { scope, .. } => Some(scope),
+            Self::Live(scope) | Self::Runtime(scope) | Self::Captured { scope, .. } => Some(scope),
             Self::Historical => None,
         }
     }
@@ -4177,7 +4253,8 @@ impl RuntimeTypeContext {
         let mut untyped_mutable = BTreeSet::new();
         let restore_capture_types = !self.cells.is_empty() && {
             let metrics = SyntaxMetrics::for_script(defining_script);
-            !metrics.value_selection_spans.is_empty()
+            metrics.has_numeric_literal
+                || !metrics.value_selection_spans.is_empty()
                 || !metrics.loop_spans.is_empty()
                 || !metrics.comprehension_spans.is_empty()
                 || !metrics.slice_spans.is_empty()
@@ -4340,8 +4417,25 @@ impl RuntimeTypeContext {
         let ParseOutcome::Complete(script) = opaal_syntax::parse_opaal(defining_source) else {
             return Err("callable source does not parse".to_owned());
         };
-        RuntimeBindingTypes::analyze_repl_source(defining_source, &script, &aliases)
-            .map_err(|_| "callable source types cannot be restored".to_owned())
+        let types = RuntimeBindingTypes::analyze_interactive_with_control(
+            defining_source,
+            &script,
+            &aliases,
+            &[],
+            &BTreeMap::new(),
+            (
+                None,
+                Some(InteractiveScope::Captured {
+                    scope: captured,
+                    untyped_mutable: &untyped_mutable,
+                }),
+            ),
+            &control,
+        )
+        .map_err(|_| "callable source types cannot be restored".to_owned())?;
+        *work_remaining =
+            work_remaining.saturating_sub(control.usage().get(AnalysisLimitKind::WorkUnits));
+        Ok(types)
     }
 }
 
@@ -4516,6 +4610,11 @@ impl RuntimeBindingTypes {
         if let Some(operations) = retained.operation_types_by_source.get_mut(&source.id()) {
             operations.retain(|&start, _| start < prefix_end);
         }
+        if let Some(types) = retained.expression_types_by_source.get_mut(&source.id()) {
+            types
+                .numeric_literals
+                .retain(|&(_, end), _| end <= prefix_end);
+        }
         if let Some(maps) = retained.inferred_maps_by_source.get_mut(&source.id()) {
             maps.retain(|&(_, end)| end <= prefix_end);
         }
@@ -4638,6 +4737,18 @@ impl RuntimeBindingTypes {
             .get(&source)?
             .get(&span.start())
             .map(Vec::as_slice)
+    }
+
+    pub(crate) fn numeric_literal(&self, span: Span) -> Option<NumericLiteral> {
+        self.expression_types_by_source
+            .get(&span.source_id())?
+            .numeric_literals
+            .get(&(span.start(), span.end()))
+            .copied()
+    }
+
+    pub(crate) fn has_expression_analysis(&self, source: SourceId) -> bool {
+        self.expression_types_by_source.contains_key(&source)
     }
 
     pub(crate) fn expression_type(&self, span: Span) -> Option<&ValueType> {
@@ -4936,6 +5047,7 @@ impl RuntimeBindingTypes {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn analyze_repl_source(
         source: &SourceFile,
         script: &Script,
@@ -4951,6 +5063,7 @@ impl RuntimeBindingTypes {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn analyze_interactive(
         source: &SourceFile,
         script: &Script,
@@ -5197,6 +5310,12 @@ impl RuntimeBindingTypes {
             declarations
                 .by_module
                 .extend(program.types.by_module.clone());
+            declarations
+                .inferred_bindings
+                .extend(program.types.inferred_bindings.clone());
+            declarations
+                .stable_numeric_bindings
+                .extend(program.types.stable_numeric_bindings.clone());
         }
         let mut current = TypeCollector::declarations(&entry, control);
         if let Some(inherited) = inherited
@@ -5482,13 +5601,19 @@ impl RuntimeBindingTypes {
             || !metrics.loop_spans.is_empty()
             || !entry.comprehension_spans.is_empty()
             || !entry.slice_spans.is_empty())
-            && !matches!(outer_scope, Some(InteractiveScope::Historical));
+            && !matches!(
+                outer_scope,
+                Some(InteractiveScope::Historical | InteractiveScope::Runtime(_))
+            );
         let mut evidence = if legacy_control_evidence
+            || metrics.has_numeric_literal
             || (metrics.has_inline_map_candidate
                 && !matches!(outer_scope, Some(InteractiveScope::Historical)))
         {
             let mut resolver = ReferenceResolver::new(&entry, &names, &aliases, false, control);
-            if let Some(InteractiveScope::Live(scope)) = outer_scope {
+            if let Some(InteractiveScope::Live(scope) | InteractiveScope::Runtime(scope)) =
+                outer_scope
+            {
                 resolver.outer_scope = Some(scope);
             }
             resolver.retain_selected_imports(inherited_aliases);
@@ -5521,9 +5646,13 @@ impl RuntimeBindingTypes {
             }
             let references = resolver.references;
             let reassigned = resolver.reassigned;
+            let type_changing_assignments = resolver.type_changing_assignments;
+            let outer_type_changing_assignments = resolver.outer_type_changing_assignments;
             let module_names = names.by_module.entry(entry.module().clone()).or_default();
             module_names.set_references(references);
             module_names.reassigned = reassigned;
+            module_names.type_changing_assignments = type_changing_assignments;
+            module_names.outer_type_changing_assignments = outer_type_changing_assignments;
             declarations
                 .by_module
                 .insert(entry.module().clone(), types.clone());
@@ -5534,6 +5663,9 @@ impl RuntimeBindingTypes {
             let evidence = validator.validate();
             if legacy_control_evidence
                 && let Some(error) = evidence.errors.iter().find(|error| {
+                    if matches!(error, ModuleTypeError::NumberLiteral { .. }) {
+                        return false;
+                    }
                     let primary = error.primary_span();
                     span_in_regions(primary, &entry.value_selection_spans)
                         || span_in_regions(primary, &metrics.loop_spans)
@@ -5567,7 +5699,9 @@ impl RuntimeBindingTypes {
             evidence
                 .expression_types
                 .results
-                .retain(|&(start, end), _| in_map(start, end));
+                .retain(|&(start, end), ty| {
+                    in_map(start, end) || ty.contains_numeric() || *ty == ValueType::Any
+                });
         }
         if control.is_cancelled() {
             return Err(Diagnostic::new(
@@ -5622,6 +5756,7 @@ pub struct ModuleTypeRegistry {
     expression_types: BTreeMap<ModuleId, ExpressionTypes>,
     inferred_maps: BTreeMap<ModuleId, BTreeSet<(usize, usize)>>,
     inferred_bindings: BTreeMap<(ModuleId, usize), ValueType>,
+    stable_numeric_bindings: BTreeSet<(ModuleId, usize)>,
 }
 
 impl ModuleTypeRegistry {
@@ -5730,6 +5865,7 @@ impl ModuleTypeRegistry {
     }
 
     fn analyze(
+        graph: &ModuleGraph,
         sources: &ModuleSourceRegistry,
         aliases: &ModuleAliasRegistry,
         names: &ModuleNameRegistry,
@@ -5756,14 +5892,20 @@ impl ModuleTypeRegistry {
             errors.append(&mut source_errors);
             registry.by_module.insert(entry.module().clone(), types);
         }
-        for entry in sources.entries() {
+        for module in graph.dependency_order(control) {
             if control.is_cancelled() {
                 return Ok(registry);
             }
+            let Some(entry) = sources.entry(&module) else {
+                continue;
+            };
             let validator =
                 SignatureValidator::new(entry, sources, aliases, names, &registry, control);
             let evidence = validator.validate();
             errors.extend(evidence.errors);
+            registry
+                .stable_numeric_bindings
+                .extend(evidence.stable_numeric_bindings);
             registry
                 .inferred_bindings
                 .extend(evidence.inferred_bindings);
@@ -6858,6 +7000,7 @@ struct SignatureEvidence {
     operations: BTreeMap<usize, Vec<ValueType>>,
     expression_types: ExpressionTypes,
     inferred_bindings: BTreeMap<(ModuleId, usize), ValueType>,
+    stable_numeric_bindings: BTreeSet<(ModuleId, usize)>,
     inferred_maps: BTreeSet<(usize, usize)>,
 }
 
@@ -6895,6 +7038,7 @@ struct SignatureValidator<'a> {
     callback_bindings: RefCell<BTreeMap<(ModuleId, usize), crate::operation::CallbackShape>>,
     operation_types: RefCell<BTreeMap<usize, Vec<ValueType>>>,
     expression_types: RefCell<ExpressionTypes>,
+    sequential_numeric_assignments: RefCell<BTreeMap<String, ValueType>>,
     untyped_mutable_bindings: RefCell<BTreeSet<(SourceId, usize)>>,
     checking_match_subject: Cell<bool>,
     in_value_selection: Cell<bool>,
@@ -6931,6 +7075,7 @@ impl<'a> SignatureValidator<'a> {
             callback_bindings: RefCell::new(BTreeMap::new()),
             operation_types: RefCell::new(BTreeMap::new()),
             expression_types: RefCell::new(ExpressionTypes::default()),
+            sequential_numeric_assignments: RefCell::new(BTreeMap::new()),
             untyped_mutable_bindings: RefCell::new(BTreeSet::new()),
             checking_match_subject: Cell::new(false),
             in_value_selection: Cell::new(false),
@@ -6949,23 +7094,97 @@ impl<'a> SignatureValidator<'a> {
     fn validate(self) -> SignatureEvidence {
         self.statements(self.entry.script().statements())
             .expect("accumulating signature validation does not fail fast");
+        // Contextual inference can revisit a literal with a newly resolved
+        // family. Report input faults from the final source selection only.
+        let expression_types = self.expression_types.into_inner();
+        let mut errors = self.errors.into_inner();
+        for (&(start, end), literal) in &expression_types.numeric_literals {
+            if self.control.is_cancelled() {
+                break;
+            }
+            if let NumericLiteral::Number(Err(reason)) = literal {
+                errors.push(ModuleTypeError::NumberLiteral {
+                    module: self.entry.module().clone(),
+                    span: self
+                        .entry
+                        .source()
+                        .span(start..end)
+                        .expect("retained literal source span"),
+                    reason: *reason,
+                });
+            }
+        }
+        let inferred_bindings = self.inferred_bindings.into_inner();
+        let unstable = self.unstable_inferred_bindings.into_inner();
+        let unstable_for_map = self.unstable_map_bindings.into_inner();
+        let mutable = self.untyped_mutable_bindings.into_inner();
+        let stable_numeric_bindings = inferred_bindings
+            .iter()
+            .filter_map(|((module, offset), ty)| {
+                if self.control.is_cancelled()
+                    || !ty.contains_numeric()
+                    || unstable.contains(offset)
+                    || unstable_for_map.contains(offset)
+                    || mutable.contains(&(self.entry.source().id(), *offset))
+                    || self
+                        .names
+                        .by_module
+                        .get(module)
+                        .is_some_and(|names| names.reassigned.contains(offset))
+                {
+                    None
+                } else {
+                    Some((module.clone(), *offset))
+                }
+            })
+            .collect();
         SignatureEvidence {
-            errors: self.errors.into_inner(),
+            errors,
             operations: self.operation_types.into_inner(),
-            expression_types: self.expression_types.into_inner(),
-            inferred_bindings: self.inferred_bindings.into_inner(),
+            expression_types,
+            inferred_bindings,
+            stable_numeric_bindings,
             inferred_maps: self.inferred_maps.into_inner(),
         }
     }
 
-    fn statements(&self, statements: &[Statement]) -> Result<(), Box<ModuleTypeError>> {
-        for statement in statements {
-            if self.control.is_cancelled() {
-                break;
-            }
-            self.statement(statement)?;
+    // A type-changing assignment supplies evidence within its straight-line
+    // statement sequence. Entry to another block and a control-flow join do
+    // not inherit this evidence, since its assignment may not have executed.
+    fn statement_sequence(
+        &self,
+        check: impl FnOnce() -> Result<(), Box<ModuleTypeError>>,
+    ) -> Result<(), Box<ModuleTypeError>> {
+        let previous = self.sequential_numeric_assignments.take();
+        let result = check();
+        self.sequential_numeric_assignments.replace(previous);
+        result
+    }
+
+    fn clear_branch_evidence(&self, statement: &Statement) {
+        if matches!(
+            statement.kind(),
+            StatementKind::If(_)
+                | StatementKind::While(_)
+                | StatementKind::For(_)
+                | StatementKind::Match(_)
+                | StatementKind::Try(_)
+        ) {
+            self.sequential_numeric_assignments.borrow_mut().clear();
         }
-        Ok(())
+    }
+
+    fn statements(&self, statements: &[Statement]) -> Result<(), Box<ModuleTypeError>> {
+        self.statement_sequence(|| {
+            for statement in statements {
+                if self.control.is_cancelled() {
+                    break;
+                }
+                self.clear_branch_evidence(statement);
+                self.statement(statement)?;
+            }
+            Ok(())
+        })
     }
 
     fn function(
@@ -7015,12 +7234,19 @@ impl<'a> SignatureValidator<'a> {
         if self.control.is_cancelled() {
             return Ok(());
         }
-        for (index, statement) in statements.iter().enumerate() {
-            let tail =
-                tail && index + 1 == statements.len() && !self.statement_is_terminated(statement);
-            self.function_statement(statement, signature, tail)?;
-        }
-        Ok(())
+        self.statement_sequence(|| {
+            for (index, statement) in statements.iter().enumerate() {
+                if self.control.is_cancelled() {
+                    break;
+                }
+                self.clear_branch_evidence(statement);
+                let tail = tail
+                    && index + 1 == statements.len()
+                    && !self.statement_is_terminated(statement);
+                self.function_statement(statement, signature, tail)?;
+            }
+            Ok(())
+        })
     }
 
     fn function_statement(
@@ -7081,11 +7307,7 @@ impl<'a> SignatureValidator<'a> {
                             unstable_for_map,
                         );
                     }
-                    if let Pattern::Literal(literal) = &arm.pattern {
-                        self.literal(literal)?;
-                    } else {
-                        self.pattern_selections(&arm.pattern)?;
-                    }
+                    self.pattern_selections(&arm.pattern)?;
                     if let Some(guard) = &arm.guard {
                         self.validate_guard(guard)?;
                     }
@@ -7303,6 +7525,17 @@ impl<'a> SignatureValidator<'a> {
                     )
                 })?;
                 self.retain_composite_argument_type(&declaration.value, actual.as_ref());
+                if matches!(declaration.pattern, Pattern::Binding(_)) {
+                    let name = self.text(declaration.name.span());
+                    let mut evidence = self.sequential_numeric_assignments.borrow_mut();
+                    evidence.remove(name);
+                    if declaration.mutable
+                        && expected.is_none()
+                        && let Some(actual) = actual.as_ref().filter(|ty| ty.is_numeric())
+                    {
+                        evidence.insert(name.to_owned(), actual.clone());
+                    }
+                }
                 if !declaration.mutable
                     && matches!(declaration.pattern, Pattern::Binding(_))
                     && let Some(shape) = self.callback_shape(&declaration.value)
@@ -7338,7 +7571,7 @@ impl<'a> SignatureValidator<'a> {
                     }
                     self.validate_pattern(&declaration.pattern, &actual);
                     let evidence = expected
-                        .filter(|ty| ty.contains_number())
+                        .filter(|ty| ty.contains_numeric())
                         .unwrap_or(&actual);
                     self.record_pattern_inference(
                         &declaration.pattern,
@@ -7391,11 +7624,7 @@ impl<'a> SignatureValidator<'a> {
                             unstable_for_map,
                         );
                     }
-                    if let Pattern::Literal(literal) = &arm.pattern {
-                        self.literal(literal)?;
-                    } else {
-                        self.pattern_selections(&arm.pattern)?;
-                    }
+                    self.pattern_selections(&arm.pattern)?;
                     if let Some(guard) = &arm.guard {
                         self.validate_guard(guard)?;
                     }
@@ -7473,7 +7702,7 @@ impl<'a> SignatureValidator<'a> {
             }
         };
         if let Some(actual) = self.expression(&assignment.index)?
-            && !matches!(actual, ValueType::Int | ValueType::Any)
+            && !matches!(actual, ValueType::Int | ValueType::Number | ValueType::Any)
             && (destination.is_some() || actual == ValueType::Number)
         {
             self.errors
@@ -7508,13 +7737,58 @@ impl<'a> SignatureValidator<'a> {
         &self,
         assignment: &opaal_syntax::Assignment,
     ) -> Result<(), Box<ModuleTypeError>> {
-        let Some((expected, declaration_span)) = self.assignment_destination(&assignment.target)
-        else {
-            return self.expression(&assignment.value).map(|_| ());
-        };
-        let context = expected.filter(|ty| ty.contains_number());
+        let destination = self.assignment_destination(&assignment.target);
+        let (expected, declaration_span) = destination.unwrap_or((None, assignment.target.span));
+        let target = &assignment.target;
+        let name = self.text(target.name.span());
+        let compound = is_compound_assignment(assignment);
+        let outer_declared = destination.is_none()
+            && self
+                .outer_scope
+                .and_then(InteractiveScope::scope)
+                .is_some_and(|scope| scope.declared_type(name).is_some());
+        let inferred =
+            if expected.is_none() && !outer_declared && compound {
+                let sequential = self
+                    .sequential_numeric_assignments
+                    .borrow()
+                    .get(name)
+                    .cloned();
+                sequential
+                    .or_else(
+                        || match self.names.reference(self.entry.module(), target.span) {
+                            Some(reference) => self.reference_type(reference.target()),
+                            None => self.outer_scope.and_then(InteractiveScope::scope).and_then(
+                                |scope| {
+                                    let name = self.text(target.name.span());
+                                    let changed =
+                                        self.names.by_module.get(self.entry.module()).is_some_and(
+                                            |names| {
+                                                names.outer_type_changing_assignments.contains(name)
+                                            },
+                                        );
+                                    (!changed)
+                                        .then(|| scope.inferred_type(name).cloned())
+                                        .flatten()
+                                },
+                            ),
+                        },
+                    )
+                    .filter(ValueType::is_numeric)
+            } else {
+                None
+            };
+        let expected = expected.or(inferred.as_ref());
+        let context = expected.filter(|ty| ty.contains_numeric());
         let actual =
             self.expression_with_expected_at(&assignment.value, context, declaration_span)?;
+        if !compound && expected.is_none() && !outer_declared {
+            let mut evidence = self.sequential_numeric_assignments.borrow_mut();
+            evidence.remove(name);
+            if let Some(actual) = actual.as_ref().filter(|ty| ty.is_numeric()) {
+                evidence.insert(name.to_owned(), actual.clone());
+            }
+        }
         if let (Some(expected), Some(actual)) = (expected, actual)
             && actual != ValueType::Any
             && !expected.accepts_type(&actual)
@@ -7545,7 +7819,7 @@ impl<'a> SignatureValidator<'a> {
                 .scope()?
                 .declared_type(self.text(target.name.span()))?;
             return outer
-                .contains_number()
+                .contains_numeric()
                 .then_some((Some(outer), target.span));
         };
         let (module, span) = match reference.target() {
@@ -7594,7 +7868,7 @@ impl<'a> SignatureValidator<'a> {
                         match item.kind() {
                             CommandItemKind::Word(word) => self.word(word)?,
                             CommandItemKind::Closure(closure) => {
-                                self.chain(&closure.body)?;
+                                self.closure_type(closure)?;
                             }
                             CommandItemKind::Redirection(redirection) => {
                                 self.redirection(redirection.kind())?;
@@ -7816,7 +8090,7 @@ impl<'a> SignatureValidator<'a> {
             return Ok(None);
         }
         let result = match expression.kind() {
-            ExpressionKind::Literal(literal) => self.literal(literal),
+            ExpressionKind::Literal(literal) => self.literal(literal, expected),
             ExpressionKind::Name(_) => Ok(match self.value_reference(expression) {
                 Some(reference) => self.reference_type(reference.target()),
                 None => self.outer_value_type(expression),
@@ -7852,52 +8126,7 @@ impl<'a> SignatureValidator<'a> {
                 Ok(Some(ValueType::Record))
             }
             ExpressionKind::NominalRecord(record) => self.nominal_record_type(record, expected),
-            ExpressionKind::Closure(closure) => {
-                for parameter in &closure.parameters {
-                    self.pattern_selections(&parameter.pattern)?;
-                }
-                let expected = closure.result_type.as_ref().and_then(|annotation| {
-                    self.types
-                        .annotation(self.entry.module(), annotation.span)
-                        .map(ResolvedTypeAnnotation::value_type)
-                });
-                let actual = if let Some(value) = single_value_expression(&closure.body) {
-                    let expected_span = closure
-                        .result_type
-                        .as_ref()
-                        .map_or(closure.span, |annotation| annotation.span);
-                    self.expression_with_expected_at(value, expected, expected_span)?
-                        .map(|actual| (value.span(), actual))
-                } else {
-                    let actual = self.chain_value_with_expected(&closure.body, expected)?;
-                    if actual.is_none() {
-                        self.chain(&closure.body)?;
-                    }
-                    actual
-                };
-                if let Some(annotation) = &closure.result_type
-                    && let Some((result_span, actual)) = actual
-                    && actual != ValueType::Any
-                {
-                    let expected = self
-                        .types
-                        .annotation(self.entry.module(), annotation.span)
-                        .map_or(ValueType::Any, |annotation| annotation.value_type().clone());
-                    if !expected.accepts_type(&actual) {
-                        self.errors
-                            .borrow_mut()
-                            .push(ModuleTypeError::ResultMismatch {
-                                module: self.entry.module().clone(),
-                                name: "closure".to_owned(),
-                                result_span,
-                                expected,
-                                actual,
-                                annotation_span: annotation.span,
-                            });
-                    }
-                }
-                Ok(Some(ValueType::Closure))
-            }
+            ExpressionKind::Closure(closure) => self.closure_type(closure),
             ExpressionKind::GroupedJob(chain) => {
                 if let Some(expression) = single_value_expression(chain) {
                     return self.expression_with_expected_at(expression, expected, expected_span);
@@ -7917,7 +8146,7 @@ impl<'a> SignatureValidator<'a> {
                             self.outer_value_type_with_observation(span, false)
                         }
                     })
-                    .filter(|ty| ty.contains_number())
+                    .filter(|ty| ty.contains_numeric())
                 {
                     return Ok(Some(value_type));
                 }
@@ -7959,17 +8188,21 @@ impl<'a> SignatureValidator<'a> {
             ExpressionKind::Index(index) => {
                 let target = self.expression(&index.target)?;
                 let index_type = self.expression(&index.index)?;
-                if index_type == Some(ValueType::Number) {
+                if index_type == Some(ValueType::Float) {
                     self.operation_operand_mismatch(
                         "[]",
                         index.index.span(),
                         ValueType::Int,
-                        ValueType::Number,
+                        ValueType::Float,
                     );
                 }
                 Ok(match (target, index_type) {
-                    (Some(ValueType::List(element)), Some(ValueType::Int)) => Some(*element),
-                    (Some(ValueType::String), Some(ValueType::Int)) => Some(ValueType::String),
+                    (Some(ValueType::List(element)), Some(ValueType::Int | ValueType::Number)) => {
+                        Some(*element)
+                    }
+                    (Some(ValueType::String), Some(ValueType::Int | ValueType::Number)) => {
+                        Some(ValueType::String)
+                    }
                     _ => None,
                 })
             }
@@ -8001,13 +8234,20 @@ impl<'a> SignatureValidator<'a> {
                                 .map(|(parameter, value)| (parameter.name().to_owned(), value))
                                 .collect();
                             let ty = substitute_type(field.value_type(), &substitutions);
-                            ty.contains_number().then_some(ty)
+                            ty.contains_numeric().then_some(ty)
                         }),
                     _ => None,
                 })
             }
             ExpressionKind::Unary(unary) => {
-                let operand = self.expression(&unary.operand)?;
+                let context = matches!(
+                    unary.operator.kind(),
+                    UnaryOperator::Positive | UnaryOperator::Negative
+                )
+                .then_some(expected)
+                .flatten()
+                .filter(|ty| ty.is_numeric());
+                let operand = self.expression_with_expected(&unary.operand, context)?;
                 if *unary.operator.kind() == UnaryOperator::Not
                     && operand == Some(ValueType::Number)
                 {
@@ -8030,8 +8270,7 @@ impl<'a> SignatureValidator<'a> {
             }
             ExpressionKind::Binary(binary) => {
                 let prior_map_input = self.unstable_map_input.get();
-                let left = self.expression(&binary.left)?;
-                let right = self.expression(&binary.right)?;
+                let (left, right) = self.binary_operand_types(binary, expected)?;
                 if matches!(
                     binary.operator.kind(),
                     BinaryOperator::Equal | BinaryOperator::NotEqual
@@ -8050,6 +8289,396 @@ impl<'a> SignatureValidator<'a> {
             self.retain_number_evidence(expression.span(), value_type);
         }
         result
+    }
+
+    fn closure_type(&self, closure: &Closure) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
+        for parameter in &closure.parameters {
+            self.pattern_selections(&parameter.pattern)?;
+        }
+        let expected = closure.result_type.as_ref().and_then(|annotation| {
+            self.types
+                .annotation(self.entry.module(), annotation.span)
+                .map(ResolvedTypeAnnotation::value_type)
+        });
+        let actual = if let Some(value) = single_value_expression(&closure.body) {
+            let expected_span = closure
+                .result_type
+                .as_ref()
+                .map_or(closure.span, |annotation| annotation.span);
+            self.expression_with_expected_at(value, expected, expected_span)?
+                .map(|actual| (value.span(), actual))
+        } else {
+            let actual = self.chain_value_with_expected(&closure.body, expected)?;
+            if actual.is_none() {
+                self.chain(&closure.body)?;
+            }
+            actual
+        };
+        if let Some(annotation) = &closure.result_type
+            && let Some((result_span, actual)) = actual
+            && actual != ValueType::Any
+        {
+            let expected = self
+                .types
+                .annotation(self.entry.module(), annotation.span)
+                .map_or(ValueType::Any, |annotation| annotation.value_type().clone());
+            if !expected.accepts_type(&actual) {
+                self.errors
+                    .borrow_mut()
+                    .push(ModuleTypeError::ResultMismatch {
+                        module: self.entry.module().clone(),
+                        name: "closure".to_owned(),
+                        result_span,
+                        expected,
+                        actual,
+                        annotation_span: annotation.span,
+                    });
+            }
+        }
+        Ok(Some(ValueType::Closure))
+    }
+
+    fn flexible_numeric_tree(&self, expression: &Expression) -> bool {
+        self.compatible_numeric_tree(expression, None)
+    }
+
+    fn contextual_variant(
+        &self,
+        call: &opaal_syntax::CallExpression,
+    ) -> Option<(&NominalType, &NominalVariant)> {
+        if !call.type_arguments.is_empty() {
+            return None;
+        }
+        let ExpressionKind::Qualified(name) = call.callee.kind() else {
+            return None;
+        };
+        let nominal = self.nominal_for_qualified_prefix(name)?;
+        let constructor = self.text(name.segments.last()?.span());
+        let variant = nominal
+            .variants()
+            .iter()
+            .find(|variant| variant.name() == constructor)?;
+        (variant.payload().len() == call.arguments.len() && !nominal.type_parameters().is_empty())
+            .then_some((nominal, variant))
+    }
+
+    /// A generic argument containing a flexible numeric slot must wait for
+    /// independently established substitutions, even inside a composite.
+    fn has_flexible_numeric_slot(&self, expression: &Expression) -> bool {
+        if self.control.is_cancelled() {
+            return false;
+        }
+        if self.flexible_numeric_tree(expression) {
+            return true;
+        }
+        match expression.kind() {
+            ExpressionKind::GroupedJob(chain) => single_value_expression(chain)
+                .is_some_and(|inner| self.has_flexible_numeric_slot(inner)),
+            ExpressionKind::List(items) => items
+                .iter()
+                .any(|item| self.has_flexible_numeric_slot(item.expression())),
+            ExpressionKind::Tuple(tuple) => tuple
+                .elements
+                .iter()
+                .any(|item| self.has_flexible_numeric_slot(item)),
+            ExpressionKind::If(branch) => {
+                self.has_flexible_numeric_slot(&branch.fallback)
+                    || branch
+                        .arms
+                        .iter()
+                        .any(|arm| self.has_flexible_numeric_slot(&arm.value))
+            }
+            ExpressionKind::Match(selection) => selection
+                .arms
+                .iter()
+                .any(|arm| self.has_flexible_numeric_slot(&arm.value)),
+            ExpressionKind::Call(call) if self.contextual_variant(call).is_some() => call
+                .arguments
+                .iter()
+                .any(|argument| self.has_flexible_numeric_slot(argument)),
+            ExpressionKind::NominalRecord(record) => record
+                .fields
+                .iter()
+                .any(|field| self.has_flexible_numeric_slot(&field.value)),
+            _ => false,
+        }
+    }
+
+    fn argument_needs_result_context(&self, expression: &Expression) -> bool {
+        match expression.kind() {
+            ExpressionKind::GroupedJob(chain) => single_value_expression(chain)
+                .is_some_and(|inner| self.argument_needs_result_context(inner)),
+            ExpressionKind::Call(call)
+                if call.arguments.is_empty() && call.type_arguments.is_empty() =>
+            {
+                self.callback_shape(&call.callee).is_some_and(|shape| {
+                    !shape.generics.is_empty()
+                        && has_unbound_type_parameters(&shape.result, &BTreeMap::new())
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn callback_input_needs_context(&self, expression: &Expression) -> bool {
+        if self.control.is_cancelled() {
+            return false;
+        }
+        match expression.kind() {
+            ExpressionKind::GroupedJob(chain) => single_value_expression(chain)
+                .is_some_and(|inner| self.callback_input_needs_context(inner)),
+            ExpressionKind::Call(call) if call.type_arguments.is_empty() => {
+                call.arguments.is_empty()
+                    || call
+                        .arguments
+                        .iter()
+                        .any(|arg| self.callback_input_needs_context(arg))
+            }
+            _ => self.has_flexible_numeric_slot(expression),
+        }
+    }
+
+    fn compatible_numeric_tree(&self, expression: &Expression, family: Option<&ValueType>) -> bool {
+        if self.control.is_cancelled() {
+            return false;
+        }
+        match expression.kind() {
+            ExpressionKind::Literal(literal) => {
+                NumericLiteral::selected_type(literal.kind(), self.text(literal.span()), family)
+                    .is_some_and(|selected| family.is_none_or(|family| family == &selected))
+            }
+            ExpressionKind::GroupedJob(chain) => single_value_expression(chain)
+                .is_some_and(|inner| self.compatible_numeric_tree(inner, family)),
+            ExpressionKind::Unary(unary) => {
+                matches!(
+                    unary.operator.kind(),
+                    UnaryOperator::Positive | UnaryOperator::Negative
+                ) && self.compatible_numeric_tree(&unary.operand, family)
+            }
+            ExpressionKind::Binary(binary) => {
+                arithmetic_operator(*binary.operator.kind())
+                    && self.compatible_numeric_tree(&binary.left, family)
+                    && self.compatible_numeric_tree(&binary.right, family)
+            }
+            _ => false,
+        }
+    }
+
+    /// Collect independently known slots while leaving literal families open.
+    /// A whole generic parameter can itself describe a partially known tuple
+    /// or list. Its evidence is only used as context until actual argument
+    /// analysis establishes a complete substitution.
+    fn independent_argument_type(
+        &self,
+        expression: &Expression,
+    ) -> Result<ValueType, Box<ModuleTypeError>> {
+        if self.control.is_cancelled() || self.flexible_numeric_tree(expression) {
+            return Ok(ValueType::Unknown);
+        }
+        match expression.kind() {
+            ExpressionKind::GroupedJob(chain)
+                if let Some(inner) = single_value_expression(chain) =>
+            {
+                self.independent_argument_type(inner)
+            }
+            ExpressionKind::Tuple(tuple) => Ok(ValueType::Tuple(
+                tuple
+                    .elements
+                    .iter()
+                    .map(|element| self.independent_argument_type(element))
+                    .collect::<Result<_, _>>()?,
+            )),
+            ExpressionKind::List(items) => {
+                let mut element = ValueType::Unknown;
+                for item in items {
+                    let actual = self.independent_argument_type(item.expression())?;
+                    let actual = match (item, actual) {
+                        (ListItem::Element(_), actual) => actual,
+                        (ListItem::Spread { .. }, ValueType::List(element)) => *element,
+                        _ => continue,
+                    };
+                    merge_independent_type(&mut element, actual, self.control);
+                }
+                Ok(ValueType::List(Box::new(element)))
+            }
+            ExpressionKind::If(branch) => {
+                let mut result = ValueType::Unknown;
+                for value in branch
+                    .arms
+                    .iter()
+                    .map(|arm| &arm.value)
+                    .chain(std::iter::once(&branch.fallback))
+                {
+                    merge_independent_type(
+                        &mut result,
+                        self.independent_argument_type(value)?,
+                        self.control,
+                    );
+                }
+                Ok(result)
+            }
+            ExpressionKind::Match(selection) => {
+                let prior_errors = self.errors.borrow().len();
+                let subject = self.match_subject_evidence(&selection.subject)?;
+                let valid = self.errors.borrow().len() == prior_errors;
+                self.errors.borrow_mut().truncate(prior_errors);
+                let (subject_type, unstable, observed) = subject;
+                let mut result = ValueType::Unknown;
+                for arm in &selection.arms {
+                    if valid && let Some(subject_type) = &subject_type {
+                        // Pattern bindings supply the same independent evidence
+                        // as in the final match analysis. Normal validation
+                        // still owns pattern admission and coverage diagnostics.
+                        self.record_pattern_inference(
+                            &arm.pattern,
+                            subject_type,
+                            unstable,
+                            observed,
+                        );
+                    }
+                    merge_independent_type(
+                        &mut result,
+                        self.independent_argument_type(&arm.value)?,
+                        self.control,
+                    );
+                }
+                Ok(result)
+            }
+            ExpressionKind::NominalRecord(record)
+                if let Some(nominal) = self.nominal_for_qualified(&record.name) =>
+            {
+                let mut partial = BTreeMap::new();
+                for field in &record.fields {
+                    if let Some(template) = nominal
+                        .fields()
+                        .iter()
+                        .find(|template| template.name() == self.text(field.name.span()))
+                    {
+                        let actual = self.independent_argument_type(&field.value)?;
+                        collect_independent_type(
+                            template.value_type(),
+                            actual,
+                            &mut partial,
+                            self.control,
+                        );
+                    }
+                }
+                Ok(self.nominal_evidence(nominal, &mut partial))
+            }
+            ExpressionKind::Call(call)
+                if let Some((nominal, variant)) = self.contextual_variant(call) =>
+            {
+                let mut partial = BTreeMap::new();
+                for (argument, template) in call.arguments.iter().zip(variant.payload()) {
+                    let actual = self.independent_argument_type(argument)?;
+                    collect_independent_type(template, actual, &mut partial, self.control);
+                }
+                Ok(self.nominal_evidence(nominal, &mut partial))
+            }
+            _ if !self.has_flexible_numeric_slot(expression) => {
+                let prior_errors = self.errors.borrow().len();
+                let actual = self.expression(expression)?;
+                let valid = self.errors.borrow().len() == prior_errors;
+                self.errors.borrow_mut().truncate(prior_errors);
+                Ok(actual.filter(|_| valid).unwrap_or(ValueType::Unknown))
+            }
+            _ => Ok(ValueType::Unknown),
+        }
+    }
+
+    fn nominal_evidence(
+        &self,
+        nominal: &NominalType,
+        partial: &mut BTreeMap<String, ValueType>,
+    ) -> ValueType {
+        ValueType::Nominal {
+            id: Box::new(nominal.id().clone()),
+            arguments: nominal
+                .type_parameters()
+                .iter()
+                .map(|parameter| {
+                    partial
+                        .remove(parameter.name())
+                        .unwrap_or(ValueType::Unknown)
+                })
+                .collect(),
+        }
+    }
+
+    /// Gather independent context across arguments before construction.
+    fn infer_independent_slots(
+        &self,
+        expression: &Expression,
+        template: &ValueType,
+        substitutions: &BTreeMap<String, ValueType>,
+        partial: &mut BTreeMap<String, ValueType>,
+    ) -> Result<(), Box<ModuleTypeError>> {
+        if !self.control.is_cancelled() && has_unbound_type_parameters(template, substitutions) {
+            let actual = self.independent_argument_type(expression)?;
+            collect_independent_type(template, actual, partial, self.control);
+        }
+        Ok(())
+    }
+
+    fn binary_operand_types(
+        &self,
+        binary: &opaal_syntax::BinaryExpression,
+        expected: Option<&ValueType>,
+    ) -> Result<(Option<ValueType>, Option<ValueType>), Box<ModuleTypeError>> {
+        let operator = *binary.operator.kind();
+        if arithmetic_operator(operator)
+            && let Some(expected) = expected.filter(|ty| ty.is_numeric())
+        {
+            return Ok((
+                self.expression_with_expected(&binary.left, Some(expected))?,
+                self.expression_with_expected(&binary.right, Some(expected))?,
+            ));
+        }
+        if arithmetic_operator(operator)
+            || matches!(
+                operator,
+                BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterEqual
+            )
+        {
+            let left_flexible = self.flexible_numeric_tree(&binary.left);
+            let right_flexible = self.flexible_numeric_tree(&binary.right);
+            if left_flexible && !right_flexible {
+                let right = self.operation_argument_type(&binary.right, None)?;
+                let left = self.expression_with_expected(
+                    &binary.left,
+                    right.as_ref().filter(|ty| ty.is_numeric()),
+                )?;
+                return Ok((left, right));
+            }
+            if right_flexible && !left_flexible {
+                let left = self.operation_argument_type(&binary.left, None)?;
+                let right = self.expression_with_expected(
+                    &binary.right,
+                    left.as_ref().filter(|ty| ty.is_numeric()),
+                )?;
+                return Ok((left, right));
+            }
+        }
+        if operator == BinaryOperator::In && self.flexible_numeric_tree(&binary.left) {
+            let right = self.operation_argument_type(&binary.right, None)?;
+            let expected = match right.as_ref() {
+                Some(ValueType::List(element)) if element.is_numeric() => Some(element.as_ref()),
+                _ => None,
+            };
+            return Ok((
+                self.expression_with_expected(&binary.left, expected)?,
+                right,
+            ));
+        }
+        Ok((
+            self.expression(&binary.left)?,
+            self.expression(&binary.right)?,
+        ))
     }
 
     fn comprehension_group_type(
@@ -8206,6 +8835,8 @@ impl<'a> SignatureValidator<'a> {
     ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
         let expected = expected
             .filter(|value_type| !has_unbound_type_parameters(value_type, &BTreeMap::new()));
+        let context = expected;
+        let expected = expected.filter(|ty| !ty.has_incomplete_tuple_evidence());
         let mut witness: Option<(Option<ValueType>, Span)> = None;
         let mut tuple_evidence = None;
         let mut dynamic = false;
@@ -8221,7 +8852,7 @@ impl<'a> SignatureValidator<'a> {
                 .and_then(|reference| self.declared_reference_type(reference.target()))
             {
                 Some(declared) => Some(declared.clone()),
-                None => self.expression_with_expected_at(value, expected, expected_span)?,
+                None => self.expression_with_expected_at(value, context, expected_span)?,
             };
             match actual {
                 Some(ValueType::Any) => {
@@ -8460,7 +9091,9 @@ impl<'a> SignatureValidator<'a> {
     }
 
     fn retain_number_evidence(&self, span: Span, value_type: &ValueType) {
-        if value_type.contains_number() || has_unbound_type_parameters(value_type, &BTreeMap::new())
+        if value_type.contains_numeric()
+            || *value_type == ValueType::Any
+            || has_unbound_type_parameters(value_type, &BTreeMap::new())
         {
             self.retain_expression_type(span, value_type);
         }
@@ -8515,7 +9148,10 @@ impl<'a> SignatureValidator<'a> {
         let stable_only = self.checking_loop_iterable.get()
             || self.in_map_body.get()
             || self.checking_match_subject.get();
-        if (stable_only && declared.is_some()) || declared.is_some_and(ValueType::contains_number) {
+        if (stable_only && declared.is_some())
+            || declared.is_some_and(ValueType::contains_numeric)
+            || declared == Some(&ValueType::Any)
+        {
             return declared.cloned();
         }
         let offset = declaration_span.start();
@@ -8530,7 +9166,13 @@ impl<'a> SignatureValidator<'a> {
                     .by_module
                     .get(module)
                     .is_some_and(|names| names.reassigned.contains(&offset));
-            if unstable && inferred.contains_number() {
+            let numeric_unstable = self.unstable_inferred_bindings.borrow().contains(&offset)
+                || self
+                    .names
+                    .by_module
+                    .get(module)
+                    .is_some_and(|names| names.type_changing_assignments.contains(&offset));
+            if numeric_unstable && inferred.contains_numeric() {
                 return declared.cloned();
             }
             if unstable {
@@ -8551,6 +9193,12 @@ impl<'a> SignatureValidator<'a> {
         }
         if self.types.function(module, declaration_span).is_some() {
             return Some(ValueType::Function);
+        }
+        if module != self.entry.module() && declared.is_none() {
+            let key = (module.clone(), offset);
+            if self.types.stable_numeric_bindings.contains(&key) {
+                return self.types.inferred_bindings.get(&key).cloned();
+            }
         }
         declared.cloned()
     }
@@ -8666,17 +9314,19 @@ impl<'a> SignatureValidator<'a> {
             return Ok(None);
         }
         let mut substitutions = BTreeMap::new();
+        let mut partial = BTreeMap::new();
         if let Some(ValueType::Nominal { id, arguments }) = expected_result
             && id.as_ref() == nominal.id()
             && arguments.len() == nominal.type_parameters().len()
         {
-            substitutions.extend(
-                nominal
-                    .type_parameters()
-                    .iter()
-                    .zip(arguments)
-                    .map(|(parameter, argument)| (parameter.name().to_owned(), argument.clone())),
-            );
+            for (parameter, argument) in nominal.type_parameters().iter().zip(arguments) {
+                let context = if argument.has_incomplete_tuple_evidence() {
+                    &mut partial
+                } else {
+                    &mut substitutions
+                };
+                context.insert(parameter.name().to_owned(), argument.clone());
+            }
         }
         let mut actual_fields = Vec::with_capacity(record.fields.len());
         let mut supplied = BTreeSet::new();
@@ -8698,12 +9348,35 @@ impl<'a> SignatureValidator<'a> {
             } else {
                 first_spans.insert(field_name.to_owned(), field.name.span());
             }
+        }
+        let mut field_order = record.fields.iter().collect::<Vec<_>>();
+        if !nominal.type_parameters().is_empty() {
+            field_order.sort_by_cached_key(|field| self.has_flexible_numeric_slot(&field.value));
+            for field in &field_order {
+                if self.has_flexible_numeric_slot(&field.value)
+                    && let Some(template) = nominal
+                        .fields()
+                        .iter()
+                        .find(|item| item.name() == self.text(field.name.span()))
+                {
+                    self.infer_independent_slots(
+                        &field.value,
+                        template.value_type(),
+                        &substitutions,
+                        &mut partial,
+                    )?;
+                }
+            }
+        }
+        for field in field_order {
+            let field_name = self.text(field.name.span());
             let expected = nominal
                 .fields()
                 .iter()
                 .find(|item| item.name() == field_name);
-            let expected_value =
-                expected.map(|field| substitute_type(field.value_type(), &substitutions));
+            let expected_value = expected.map(|field| {
+                substitute_type_in_context(field.value_type(), &substitutions, Some(&partial))
+            });
             let actual = self.expression_with_expected_at(
                 &field.value,
                 expected_value.as_ref(),
@@ -9050,6 +9723,17 @@ impl<'a> SignatureValidator<'a> {
         {
             self.expression(expression)?;
         }
+        for literal in pattern.literals() {
+            let span = literal.span();
+            if !self
+                .expression_types
+                .borrow()
+                .numeric_literals
+                .contains_key(&(span.start(), span.end()))
+            {
+                self.literal(literal, None)?;
+            }
+        }
         Ok(())
     }
 
@@ -9094,6 +9778,10 @@ impl<'a> SignatureValidator<'a> {
         match pattern {
             Pattern::Binding(_) | Pattern::Wildcard(_) => true,
             Pattern::Literal(literal) => {
+                if matches!(literal.kind(), LiteralKind::Integer | LiteralKind::Float) {
+                    let _ = self.literal(literal, Some(value_type));
+                    return value_type.is_numeric();
+                }
                 let literal_type = match literal.kind() {
                     LiteralKind::Null => ValueType::Null,
                     LiteralKind::Boolean(_) => ValueType::Bool,
@@ -9276,6 +9964,16 @@ impl<'a> SignatureValidator<'a> {
         Ok(())
     }
 
+    fn match_subject_evidence(
+        &self,
+        subject: &Expression,
+    ) -> Result<(Option<ValueType>, bool, bool), Box<ModuleTypeError>> {
+        let previous = self.checking_match_subject.replace(true);
+        let result = self.observe_inference(|| self.expression(subject));
+        self.checking_match_subject.set(previous);
+        result
+    }
+
     fn match_expression(
         &self,
         selection: &opaal_syntax::MatchExpression,
@@ -9283,10 +9981,7 @@ impl<'a> SignatureValidator<'a> {
         expected: Option<&ValueType>,
         expected_span: Span,
     ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
-        let previous = self.checking_match_subject.replace(true);
-        let subject_type = self.observe_inference(|| self.expression(&selection.subject));
-        self.checking_match_subject.set(previous);
-        let (subject_type, unstable, observed) = subject_type?;
+        let (subject_type, unstable, observed) = self.match_subject_evidence(&selection.subject)?;
         let domain = if unstable || observed {
             None
         } else {
@@ -9317,9 +10012,7 @@ impl<'a> SignatureValidator<'a> {
             if valid {
                 self.record_pattern_inference(&arm.pattern, ty, unstable, observed);
             }
-            for literal in arm.pattern.literals() {
-                self.literal(literal)?;
-            }
+            self.pattern_selections(&arm.pattern)?;
             if valid && self.errors.borrow().len() == before_pattern {
                 let case = match (&domain, &arm.pattern) {
                     (Some(ClosedMatchDomain::Bool), Pattern::Literal(literal)) => {
@@ -9500,10 +10193,14 @@ impl<'a> SignatureValidator<'a> {
                 Self::ordered_pair(left, right).then_some(ValueType::Bool)
             }
             BinaryOperator::In => Self::membership_pair(left, right).then_some(ValueType::Bool),
-            BinaryOperator::Range | BinaryOperator::RangeInclusive => {
-                matches!((left, right), (Some(ValueType::Int), Some(ValueType::Int)))
-                    .then_some(ValueType::Range)
-            }
+            BinaryOperator::Range | BinaryOperator::RangeInclusive => matches!(
+                (left, right),
+                (
+                    Some(ValueType::Int | ValueType::Number),
+                    Some(ValueType::Int | ValueType::Number)
+                )
+            )
+            .then_some(ValueType::Range),
             BinaryOperator::Add
             | BinaryOperator::Subtract
             | BinaryOperator::Multiply
@@ -9516,10 +10213,11 @@ impl<'a> SignatureValidator<'a> {
         match (left, right) {
             (Some(ValueType::Int), Some(ValueType::Int)) => Some(ValueType::Int),
             (Some(left), Some(right)) if left.is_numeric() && right.is_numeric() => {
-                if matches!(left, ValueType::Float) || matches!(right, ValueType::Float) {
-                    Some(ValueType::Float)
-                } else {
-                    Some(ValueType::Number)
+                match (left, right) {
+                    (ValueType::Number, ValueType::Float)
+                    | (ValueType::Float, ValueType::Number) => None,
+                    (ValueType::Float, _) | (_, ValueType::Float) => Some(ValueType::Float),
+                    _ => Some(ValueType::Number),
                 }
             }
             _ => None,
@@ -9530,7 +10228,7 @@ impl<'a> SignatureValidator<'a> {
         match (left, right) {
             (Some(left), Some(right)) if left.is_numeric() && right.is_numeric() => true,
             (Some(ValueType::List(left)), Some(ValueType::List(right)))
-                if left == right || left.contains_number() || right.contains_number() =>
+                if left == right || left.contains_numeric() || right.contains_numeric() =>
             {
                 Self::ordered_pair(Some(left), Some(right))
             }
@@ -9548,9 +10246,13 @@ impl<'a> SignatureValidator<'a> {
 
     fn membership_pair(element: Option<&ValueType>, container: Option<&ValueType>) -> bool {
         match (element, container) {
-            (Some(ValueType::Int), Some(ValueType::Range))
+            (Some(ValueType::Int | ValueType::Number), Some(ValueType::Range))
             | (Some(ValueType::String), Some(ValueType::String | ValueType::Record)) => true,
-            (Some(ValueType::Number), Some(ValueType::List(item))) if item.is_numeric() => true,
+            (Some(element), Some(ValueType::List(item)))
+                if element.is_numeric() && item.is_numeric() =>
+            {
+                true
+            }
             (Some(element), Some(ValueType::List(item))) => item.accepts_type(element),
             _ => false,
         }
@@ -9566,22 +10268,22 @@ impl<'a> SignatureValidator<'a> {
         match (binary.operator.kind(), left, right) {
             (BinaryOperator::Range | BinaryOperator::RangeInclusive, _, _) => {
                 for (operand, ty) in [(&binary.left, left), (&binary.right, right)] {
-                    if ty == Some(&ValueType::Number) {
+                    if ty == Some(&ValueType::Float) {
                         self.operation_operand_mismatch(
                             name,
                             operand.span(),
                             ValueType::Int,
-                            ValueType::Number,
+                            ValueType::Float,
                         );
                     }
                 }
             }
-            (BinaryOperator::In, Some(ValueType::Number), Some(ValueType::Range)) => {
+            (BinaryOperator::In, Some(ValueType::Float), Some(ValueType::Range)) => {
                 self.operation_operand_mismatch(
                     name,
                     binary.left.span(),
                     ValueType::Int,
-                    ValueType::Number,
+                    ValueType::Float,
                 );
             }
             (
@@ -9765,19 +10467,19 @@ impl<'a> SignatureValidator<'a> {
             for (index, argument) in call.arguments.iter().enumerate() {
                 let check_argument =
                     check_call || self.entry.intersects_value_expression(argument.span());
-                if check_argument || shape.is_some() {
+                {
                     let expected = shape.as_ref().map(|shape| &shape.parameters[index]);
-                    let context = expected.filter(|ty| ty.contains_number());
+                    let context = expected.filter(|ty| ty.contains_numeric());
                     let prior_errors = self.errors.borrow().len();
                     let actual = self.expression_with_expected(argument, context)?;
-                    if !check_argument && context.is_none() {
+                    if !check_argument {
                         // This argument used to be checked dynamically. Keep
                         // its type evidence for the Number boundary check.
                         self.errors.borrow_mut().truncate(prior_errors);
                     }
                     if let (Some(expected), Some(actual)) = (expected, actual)
                         && actual != ValueType::Any
-                        && (expected.contains_number() || actual.contains_number())
+                        && (expected.contains_numeric() || actual.contains_numeric())
                         && !has_unbound_type_parameters(expected, &BTreeMap::new())
                         && !expected.accepts_type(&actual)
                     {
@@ -9804,7 +10506,7 @@ impl<'a> SignatureValidator<'a> {
             }
             return Ok(shape
                 .map(|shape| shape.result)
-                .filter(ValueType::contains_number));
+                .filter(ValueType::contains_numeric));
         };
         if !signature.type_parameters().is_empty()
             && !self
@@ -9845,16 +10547,48 @@ impl<'a> SignatureValidator<'a> {
             }
         }
         let prior_map_input = self.unstable_map_input.get();
-        let mut argument_types = Vec::with_capacity(call.arguments.len());
+        let mut argument_types = vec![None; call.arguments.len()];
         let mut deferred_comprehensions = Vec::new();
         let mut contextual_arguments = Vec::new();
-        for (index, argument) in call.arguments.iter().enumerate() {
+        let mut partial = BTreeMap::new();
+        let mut argument_order: Vec<_> = (0..call.arguments.len()).collect();
+        if call.type_arguments.is_empty() && !signature.type_parameters().is_empty() {
+            // A flexible numeric argument must not establish a generic family
+            // before independent evidence in a later argument is available.
+            argument_order.sort_by_cached_key(|&index| {
+                let argument = &call.arguments[index];
+                if self.argument_needs_result_context(argument) {
+                    2
+                } else {
+                    u8::from(self.has_flexible_numeric_slot(argument))
+                }
+            });
+            for (argument, parameter) in call.arguments.iter().zip(signature.parameters()) {
+                if self.has_flexible_numeric_slot(argument) {
+                    self.infer_independent_slots(
+                        argument,
+                        parameter.value_type(),
+                        &substitutions,
+                        &mut partial,
+                    )?;
+                }
+            }
+        }
+        for index in argument_order {
+            let argument = &call.arguments[index];
             let parameter = signature.parameters().get(index);
             let expected = parameter
-                .filter(|parameter| {
-                    !has_unbound_type_parameters(parameter.value_type(), &substitutions)
+                .map(|parameter| {
+                    substitute_type_in_context(
+                        parameter.value_type(),
+                        &substitutions,
+                        Some(&partial),
+                    )
                 })
-                .map(|parameter| substitute_type(parameter.value_type(), &substitutions));
+                .filter(|expected| {
+                    expected.contains_numeric()
+                        || !has_unbound_type_parameters(expected, &BTreeMap::new())
+                });
             let expected_span = parameter.map_or(call_span, |parameter| {
                 parameter
                     .annotation_span()
@@ -9865,9 +10599,7 @@ impl<'a> SignatureValidator<'a> {
                 self.expression_with_expected_at(argument, expected.as_ref(), expected_span)?;
             if call.type_arguments.is_empty()
                 && !signature.type_parameters().is_empty()
-                && (self.entry.intersects_value_expression(argument.span())
-                    || list_literal(argument).is_some()
-                    || matches!(argument.kind(), ExpressionKind::Tuple(_)))
+                && self.has_flexible_numeric_slot(argument)
             {
                 let errors = prior_errors..self.errors.borrow().len();
                 contextual_arguments.push((index, expected_span, expected, errors));
@@ -9892,7 +10624,7 @@ impl<'a> SignatureValidator<'a> {
             {
                 unify_type(parameter.value_type(), actual, &mut substitutions);
             }
-            argument_types.push(actual);
+            argument_types[index] = actual;
         }
         if call.arguments.len() != signature.parameters().len() {
             self.errors.borrow_mut().push(ModuleTypeError::CallArity {
@@ -9938,7 +10670,10 @@ impl<'a> SignatureValidator<'a> {
         for (index, expected_span, previous, errors) in contextual_arguments.into_iter().rev() {
             let expected =
                 substitute_type(signature.parameters()[index].value_type(), &substitutions);
-            if !expected.contains_number() || previous.as_ref() == Some(&expected) {
+            if !expected.contains_numeric()
+                || previous.as_ref() == Some(&expected)
+                || argument_types[index].as_ref() == Some(&expected)
+            {
                 continue;
             }
             if !self.control.charge(AnalysisLimitKind::WorkUnits, 1) {
@@ -10001,7 +10736,7 @@ impl<'a> SignatureValidator<'a> {
         if invalid {
             return Ok(Some(ValueType::Any));
         }
-        if substitutions.values().any(ValueType::contains_number) {
+        if substitutions.values().any(ValueType::contains_numeric) {
             let arguments = signature
                 .type_parameters()
                 .iter()
@@ -10090,15 +10825,19 @@ impl<'a> SignatureValidator<'a> {
             return Ok(Some(ValueType::Any));
         }
         let mut substitutions = BTreeMap::new();
+        let mut partial = BTreeMap::new();
         if call.type_arguments.is_empty() {
             if let Some(ValueType::Nominal { id, arguments }) = expected_result
                 && id.as_ref() == nominal.id()
                 && arguments.len() == nominal.type_parameters().len()
             {
                 for (parameter, argument) in nominal.type_parameters().iter().zip(arguments) {
-                    substitutions
-                        .entry(parameter.name().to_owned())
-                        .or_insert_with(|| argument.clone());
+                    let context = if argument.has_incomplete_tuple_evidence() {
+                        &mut partial
+                    } else {
+                        &mut substitutions
+                    };
+                    context.insert(parameter.name().to_owned(), argument.clone());
                 }
             }
         } else {
@@ -10111,12 +10850,24 @@ impl<'a> SignatureValidator<'a> {
                 substitutions.insert(parameter.name().to_owned(), actual);
             }
         }
-        let mut argument_types = Vec::with_capacity(call.arguments.len());
-        for (index, argument) in call.arguments.iter().enumerate() {
+        let mut argument_types = vec![None; call.arguments.len()];
+        let mut argument_order: Vec<_> = (0..call.arguments.len()).collect();
+        if call.type_arguments.is_empty() && !nominal.type_parameters().is_empty() {
+            argument_order.sort_by_cached_key(|&index| {
+                self.has_flexible_numeric_slot(&call.arguments[index])
+            });
+            for (argument, payload) in call.arguments.iter().zip(variant.payload()) {
+                if self.has_flexible_numeric_slot(argument) {
+                    self.infer_independent_slots(argument, payload, &substitutions, &mut partial)?;
+                }
+            }
+        }
+        for index in argument_order {
+            let argument = &call.arguments[index];
             let expected = variant
                 .payload()
                 .get(index)
-                .map(|payload| substitute_type(payload, &substitutions));
+                .map(|payload| substitute_type_in_context(payload, &substitutions, Some(&partial)));
             let actual = self.expression_with_expected(argument, expected.as_ref())?;
             if !nominal.type_parameters().is_empty() {
                 self.retain_composite_argument_type(argument, actual.as_ref());
@@ -10127,7 +10878,7 @@ impl<'a> SignatureValidator<'a> {
             {
                 unify_type(payload, actual, &mut substitutions);
             }
-            argument_types.push(actual);
+            argument_types[index] = actual;
         }
         if call.arguments.len() != variant.payload().len() {
             self.errors.borrow_mut().push(ModuleTypeError::CallArity {
@@ -10356,11 +11107,37 @@ impl<'a> SignatureValidator<'a> {
         // overloads instead collect all argument evidence without a guessed
         // expected type, then use the same full-tuple resolver.
         let Some(overload) = operation.inference_overload() else {
-            let actuals = call
-                .arguments
+            let mut actuals = vec![None; call.arguments.len()];
+            let mut flexible = Vec::new();
+            for (index, argument) in call.arguments.iter().enumerate() {
+                if self.flexible_numeric_tree(argument) {
+                    flexible.push(index);
+                } else {
+                    actuals[index] = self.operation_argument_type(argument, None)?;
+                }
+            }
+            let arguments = actuals
                 .iter()
-                .map(|argument| self.operation_argument_type(argument, None))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|actual| actual.clone().map(OperationInputType::Value))
+                .collect::<Vec<_>>();
+            let empty = BTreeMap::new();
+            let mut candidates = operation
+                .resolve_call(&arguments, &empty)
+                .unwrap_or_default();
+            candidates.retain(|candidate| flexible.iter().all(|&index| {
+                matches!(candidate.parameters()[index].input(), OperationInputType::Value(family) if family.is_numeric() && self.compatible_numeric_tree(&call.arguments[index], Some(family)))
+            }));
+            for index in flexible {
+                let mut families = candidates.iter().filter_map(|candidate| {
+                    match candidate.parameters()[index].input() {
+                        OperationInputType::Value(family) if family.is_numeric() => Some(family),
+                        _ => None,
+                    }
+                });
+                let first = families.next();
+                let expected = first.filter(|first| families.all(|family| family == *first));
+                actuals[index] = self.operation_argument_type(&call.arguments[index], expected)?;
+            }
             return Ok(Some(self.operation_tuple_result(
                 operation,
                 call,
@@ -10386,15 +11163,51 @@ impl<'a> SignatureValidator<'a> {
         }
         let mut actuals = Vec::new();
         let mut callbacks = Vec::new();
+        let mut partial = BTreeMap::new();
         let mut deferred_comprehensions = Vec::new();
+        // An explicitly typed callback supplies independent generic evidence
+        // before a flexible numeric input literal commits to a family.
+        if call.type_arguments.is_empty() {
+            if call
+                .arguments
+                .iter()
+                .zip(overload.parameters())
+                .any(|(argument, parameter)| {
+                    parameter.callback().is_none() && self.callback_input_needs_context(argument)
+                })
+            {
+                for (argument, parameter) in call.arguments.iter().zip(overload.parameters()) {
+                    if let Some(relation) = parameter.callback()
+                        && let Some(shape) = self.callback_shape(argument)
+                        && (shape.parameters.iter().any(ValueType::contains_numeric)
+                            || shape.result.contains_numeric())
+                    {
+                        let mut candidate = substitutions.clone();
+                        if shape.infer_operation(relation, &mut candidate).is_ok() {
+                            substitutions = candidate;
+                        }
+                    }
+                }
+            }
+            for (index, argument) in call.arguments.iter().enumerate() {
+                if self.has_flexible_numeric_slot(argument)
+                    && overload.parameters()[index].callback().is_none()
+                {
+                    self.infer_independent_slots(
+                        argument,
+                        operation.inference_input(index),
+                        &substitutions,
+                        &mut partial,
+                    )?;
+                }
+            }
+        }
         let map_context = match (
             operation.implementation(),
             operation.type_parameters(),
             call.arguments.as_slice(),
         ) {
-            (StandardOperation::Map, [element, result], [_, callback])
-                if !substitutions.contains_key(result) =>
-            {
+            (StandardOperation::Map, [element, result], [_, callback]) => {
                 inline_map_callback(callback).and_then(|(closure, binder)| {
                     Some((element, result, self.map_value_body(&closure.body)?, binder))
                 })
@@ -10406,12 +11219,11 @@ impl<'a> SignatureValidator<'a> {
         for (index, (argument, parameter)) in
             call.arguments.iter().zip(overload.parameters()).enumerate()
         {
-            let OperationInputType::Value(input) = parameter.input() else {
-                unreachable!("value call parameters have value carriers")
-            };
-            let expected = substitute_type(input, &substitutions);
-            let expected =
-                (!has_unbound_type_parameters(input, &substitutions)).then_some(&expected);
+            let input = operation.inference_input(index);
+            let expected = substitute_type_in_context(input, &substitutions, Some(&partial));
+            let expected = (expected.contains_numeric()
+                || !has_unbound_type_parameters(input, &substitutions))
+            .then_some(&expected);
             let prior_errors = self.errors.borrow().len();
             let context = parameter.callback().and_then(|relation| {
                 if !stable_map_input {
@@ -10423,17 +11235,36 @@ impl<'a> SignatureValidator<'a> {
                     .infer_operation(relation, &mut candidate)
                     .ok()?;
                 let element = candidate.remove(element)?;
-                self.concrete_map_type(&element, 1)
-                    .then_some((body, binder, element, result))
+                (self.concrete_map_type(&element, 1)
+                    && (!substitutions.contains_key(result)
+                        || element.contains_numeric()
+                        || substitutions[result].contains_numeric()))
+                .then_some((body, binder, element, result))
             });
             let actual = if let Some((body, binder, element, result)) = context {
-                let actual = self.check_map_body(body, binder, element)?;
+                let expected = substitutions.get(result).cloned();
+                let actual = self.check_callback_body(
+                    body,
+                    std::iter::once((binder, element)),
+                    expected.as_ref(),
+                )?;
                 let body_failed = self.errors.borrow().len() != prior_errors;
                 if let Some(actual) =
                     actual.filter(|ty| !body_failed && self.concrete_map_type(ty, 2))
                 {
-                    substitutions.insert(result.clone(), actual);
-                    inferred_map = true;
+                    if let Some(expected) = expected {
+                        if !expected.accepts_type(&actual) {
+                            self.callback_error(
+                                operation,
+                                argument.span(),
+                                format!("callback result `{actual}` does not fit `{expected}`"),
+                            );
+                            return Ok(Some(ValueType::Any));
+                        }
+                    } else {
+                        substitutions.insert(result.clone(), actual);
+                        inferred_map = true;
+                    }
                 } else {
                     let span = argument.span();
                     let mut maps = self.inferred_maps.borrow_mut();
@@ -10467,6 +11298,65 @@ impl<'a> SignatureValidator<'a> {
                 });
                 stable_map_input = !unstable;
                 actual?
+            } else if let Some(relation) = parameter.callback()
+                && let ExpressionKind::Closure(closure) = argument.kind()
+                && closure.parameters.len() == relation.parameters().len()
+                && closure
+                    .parameters
+                    .iter()
+                    .any(|binder| binder.type_annotation.is_none())
+                && let Some(body) = self.map_value_body(&closure.body)
+                && !has_unbound_type_parameters(relation.result(), &substitutions)
+                && relation
+                    .parameters()
+                    .iter()
+                    .all(|ty| !has_unbound_type_parameters(ty, &substitutions))
+            {
+                let inputs = relation
+                    .parameters()
+                    .iter()
+                    .map(|ty| substitute_type(ty, &substitutions))
+                    .collect::<Vec<_>>();
+                let result = substitute_type(relation.result(), &substitutions);
+                if inputs.iter().any(ValueType::contains_numeric) || result.contains_numeric() {
+                    let annotation = closure.result_type.as_ref().and_then(|annotation| {
+                        self.types
+                            .annotation(self.entry.module(), annotation.span)
+                            .map(ResolvedTypeAnnotation::value_type)
+                    });
+                    let expected = annotation.unwrap_or(&result);
+                    let actual = self.check_callback_body(
+                        body,
+                        closure.parameters.iter().zip(inputs),
+                        Some(expected),
+                    )?;
+                    if let Some(actual) =
+                        actual.filter(|ty| *ty != ValueType::Any && !expected.accepts_type(ty))
+                    {
+                        if let Some(annotation) = &closure.result_type {
+                            self.errors
+                                .borrow_mut()
+                                .push(ModuleTypeError::ResultMismatch {
+                                    module: self.entry.module().clone(),
+                                    name: "closure".to_owned(),
+                                    result_span: closure.body.span(),
+                                    expected: expected.clone(),
+                                    actual,
+                                    annotation_span: annotation.span,
+                                });
+                        } else {
+                            self.callback_error(
+                                operation,
+                                argument.span(),
+                                format!("callback result `{actual}` does not fit `{expected}`"),
+                            );
+                        }
+                        return Ok(Some(ValueType::Any));
+                    }
+                    Some(ValueType::Closure)
+                } else {
+                    self.operation_argument_type(argument, expected)?
+                }
             } else {
                 self.operation_argument_type(argument, expected)?
             };
@@ -10571,18 +11461,17 @@ impl<'a> SignatureValidator<'a> {
                 }
             }
         }
-        for ((argument, parameter), actual) in call
+        for (index, ((argument, parameter), actual)) in call
             .arguments
             .iter()
             .zip(overload.parameters())
             .zip(actuals.iter().cloned())
+            .enumerate()
         {
             if parameter.callback().is_some() {
                 continue;
             }
-            let OperationInputType::Value(input) = parameter.input() else {
-                unreachable!("value parameter")
-            };
+            let input = operation.inference_input(index);
             if let Some(actual) = actual
                 && actual != ValueType::Any
             {
@@ -10659,26 +11548,31 @@ impl<'a> SignatureValidator<'a> {
         }
     }
 
-    fn check_map_body(
+    fn check_callback_body<'b>(
         &self,
         body: &StageKind,
-        binder: &opaal_syntax::Parameter,
-        element: ValueType,
+        binders: impl Iterator<Item = (&'b opaal_syntax::Parameter, ValueType)>,
+        expected: Option<&ValueType>,
     ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
-        let key = (self.entry.module().clone(), binder.name.span().start());
-        if binder.type_annotation.is_none() {
-            self.inferred_bindings
-                .borrow_mut()
-                .insert(key.clone(), element);
+        let mut inferred = Vec::new();
+        for (binder, value_type) in binders {
+            if binder.type_annotation.is_none() {
+                self.infer_pattern_bindings(&binder.pattern, &value_type);
+                collect_pattern_identifiers(&binder.pattern, &mut inferred, None);
+            }
         }
         let previous = self.in_map_body.replace(true);
         let result = match body {
-            StageKind::Expression(expression) => self.expression(expression),
+            StageKind::Expression(expression) => {
+                self.expression_with_expected(expression, expected)
+            }
             stage => Ok(bare_stage_name(stage).and_then(|span| self.lexical_value_type(span))),
         };
         self.in_map_body.set(previous);
-        if binder.type_annotation.is_none() {
-            self.inferred_bindings.borrow_mut().remove(&key);
+        for identifier in inferred {
+            self.inferred_bindings
+                .borrow_mut()
+                .remove(&(self.entry.module().clone(), identifier.span().start()));
         }
         result
     }
@@ -10690,21 +11584,6 @@ impl<'a> SignatureValidator<'a> {
         actuals: &[Option<ValueType>],
         substitutions: &BTreeMap<String, ValueType>,
     ) -> ValueType {
-        if operation.implementation() == StandardOperation::Abs
-            && matches!(actuals, [Some(ValueType::Number)])
-            && [ValueType::Int, ValueType::Float]
-                .into_iter()
-                .all(|family| {
-                    let argument = Some(OperationInputType::Value(family.clone()));
-                    operation
-                        .resolve_call(&[argument], substitutions)
-                        .is_ok_and(|candidates| {
-                            OperationDescriptor::call_result(&candidates, substitutions) == family
-                        })
-                })
-        {
-            return ValueType::Number;
-        }
         let arguments = actuals
             .iter()
             .map(|actual| actual.clone().map(OperationInputType::Value))
@@ -10753,7 +11632,10 @@ impl<'a> SignatureValidator<'a> {
         };
         for endpoint in [&slice.start, &slice.end] {
             if let Some(actual) = self.slice_operand_type(endpoint, None)?
-                && !matches!(actual, ValueType::Int | ValueType::Any | ValueType::Unknown)
+                && !matches!(
+                    actual,
+                    ValueType::Int | ValueType::Number | ValueType::Any | ValueType::Unknown
+                )
             {
                 self.errors
                     .borrow_mut()
@@ -10853,17 +11735,21 @@ impl<'a> SignatureValidator<'a> {
             ExpressionKind::Index(index) => {
                 let target = self.operation_argument_type(&index.target, None)?;
                 let position = self.expression(&index.index)?;
-                if position == Some(ValueType::Number) {
+                if position == Some(ValueType::Float) {
                     self.operation_operand_mismatch(
                         "[]",
                         index.index.span(),
                         ValueType::Int,
-                        ValueType::Number,
+                        ValueType::Float,
                     );
                 }
                 let result = match (target, position) {
-                    (Some(ValueType::List(element)), Some(ValueType::Int)) => Some(*element),
-                    (Some(ValueType::String), Some(ValueType::Int)) => Some(ValueType::String),
+                    (Some(ValueType::List(element)), Some(ValueType::Int | ValueType::Number)) => {
+                        Some(*element)
+                    }
+                    (Some(ValueType::String), Some(ValueType::Int | ValueType::Number)) => {
+                        Some(ValueType::String)
+                    }
                     _ => None,
                 };
                 if let Some(value_type) = &result {
@@ -10941,7 +11827,9 @@ impl<'a> SignatureValidator<'a> {
             _ => None,
         };
         let numeric_element = expected_element.filter(|ty| {
-            ty.contains_number() && !has_unbound_type_parameters(ty, &BTreeMap::new())
+            ty.contains_numeric()
+                && !ty.has_incomplete_tuple_evidence()
+                && !has_unbound_type_parameters(ty, &BTreeMap::new())
         });
         let mut element_type = None;
         let mut homogeneous = true;
@@ -11061,7 +11949,15 @@ impl<'a> SignatureValidator<'a> {
                 | ExpressionKind::Name(_)
                 | ExpressionKind::GroupedJob(_) => {
                     let span = value_name_span(expression).unwrap_or(expression.span());
-                    let reference = self.names.reference(owner, span)?;
+                    let Some(reference) = self.names.reference(owner, span) else {
+                        let scope = self.outer_scope.and_then(InteractiveScope::scope)?;
+                        let name = self.text(span);
+                        return (scope.mutability(name)
+                            == Some(crate::BindingMutability::Immutable)
+                            && scope.value_type(name).is_none())
+                        .then(|| crate::eval::retained_callback_shape(scope.get(name)?))
+                        .flatten();
+                    };
                     let (module, span) = match reference.target() {
                         ModuleReferenceTarget::Local {
                             module,
@@ -11335,6 +12231,7 @@ impl<'a> SignatureValidator<'a> {
     fn literal(
         &self,
         literal: &opaal_syntax::Literal,
+        expected: Option<&ValueType>,
     ) -> Result<Option<ValueType>, Box<ModuleTypeError>> {
         if self.control.is_cancelled() {
             return Ok(None);
@@ -11342,8 +12239,36 @@ impl<'a> SignatureValidator<'a> {
         let value_type = match literal.kind() {
             LiteralKind::Null => ValueType::Null,
             LiteralKind::Boolean(_) => ValueType::Bool,
-            LiteralKind::Integer => ValueType::Int,
-            LiteralKind::Float => ValueType::Float,
+            LiteralKind::Integer | LiteralKind::Float => {
+                let span = literal.span();
+                let raw = self.text(span);
+                let family = NumericLiteral::selected_type(literal.kind(), raw, expected)
+                    .expect("numeric literal");
+                let key = (span.start(), span.end());
+                let prior = self
+                    .expression_types
+                    .borrow()
+                    .numeric_literals
+                    .get(&key)
+                    .copied();
+                if prior.is_some_and(|prior| prior.value_type() == family) {
+                    return Ok(Some(family));
+                }
+                let Ok(checked) = NumericLiteral::construct(raw, &family, &mut || {
+                    if self.control.is_cancelled() {
+                        Err(())
+                    } else {
+                        Ok(())
+                    }
+                }) else {
+                    return Ok(None);
+                };
+                self.expression_types
+                    .borrow_mut()
+                    .numeric_literals
+                    .insert(key, checked);
+                family
+            }
             LiteralKind::SingleQuoted => ValueType::String,
             LiteralKind::DoubleQuoted(parts) => {
                 self.word_parts(parts)?;
@@ -11402,6 +12327,8 @@ struct ReferenceResolver<'a> {
     references: Vec<ModuleNameReference>,
     visible: Vec<ModuleVisibleBinding>,
     reassigned: BTreeSet<usize>,
+    type_changing_assignments: BTreeSet<usize>,
+    outer_type_changing_assignments: BTreeSet<String>,
     errors: Vec<ModuleNameError>,
     control: &'a AnalysisControl,
     outer_scope: Option<&'a crate::ScopeStack>,
@@ -11447,6 +12374,8 @@ impl<'a> ReferenceResolver<'a> {
             references: Vec::new(),
             visible: Vec::new(),
             reassigned: BTreeSet::new(),
+            type_changing_assignments: BTreeSet::new(),
+            outer_type_changing_assignments: BTreeSet::new(),
             errors: Vec::new(),
             control,
             outer_scope: None,
@@ -11457,21 +12386,12 @@ impl<'a> ReferenceResolver<'a> {
         }
     }
 
-    fn resolve_program(
-        mut self,
-        root_arguments: bool,
-        commands: &'a CommandRegistry,
-    ) -> (
-        Vec<ModuleNameReference>,
-        Vec<ModuleVisibleBinding>,
-        BTreeSet<usize>,
-        Vec<ModuleNameError>,
-    ) {
+    fn resolve_program(mut self, root_arguments: bool, commands: &'a CommandRegistry) -> Self {
         self.script_arguments = self.is_root && root_arguments;
         self.commands = Some(commands);
         self.statements(self.entry.script().statements())
             .expect("accumulating name traversal does not fail fast");
-        (self.references, self.visible, self.reassigned, self.errors)
+        self
     }
 
     fn selected_import_target(
@@ -11594,12 +12514,20 @@ impl<'a> ReferenceResolver<'a> {
                 )
             }
             StatementKind::IndexedAssignment(assignment) => {
-                self.assignment_target(assignment.target.name.span(), assignment.target.span)?;
+                self.assignment_target(
+                    assignment.target.name.span(),
+                    assignment.target.span,
+                    true,
+                )?;
                 self.expression(&assignment.index)?;
                 self.expression(&assignment.value)
             }
             StatementKind::Assignment(assignment) => {
-                self.assignment_target(assignment.target.name.span(), assignment.target.span)?;
+                self.assignment_target(
+                    assignment.target.name.span(),
+                    assignment.target.span,
+                    !is_compound_assignment(assignment),
+                )?;
                 self.expression(&assignment.value)
             }
             StatementKind::Environment(environment) => match environment {
@@ -11973,7 +12901,7 @@ impl<'a> ReferenceResolver<'a> {
                             && !self
                                 .outer_scope
                                 .is_some_and(|scope| scope.get(name).is_some())
-                            && let Some(intrinsic) = ExpressionIntrinsic::lookup(name)
+                            && let Some(intrinsic) = ExpressionIntrinsic::legacy_lookup(name)
                         {
                             let type_arguments = call
                                 .type_arguments
@@ -12230,9 +13158,13 @@ impl<'a> ReferenceResolver<'a> {
         &mut self,
         name_span: Span,
         reference_span: Span,
+        type_changing: bool,
     ) -> Result<(), Box<ModuleNameError>> {
         let name = self.text(name_span).to_owned();
         let Some(binding) = self.visible_target(&name) else {
+            if type_changing {
+                self.outer_type_changing_assignments.insert(name.clone());
+            }
             if let Some(builtin) = Builtin::legacy_value(&name, self.is_root) {
                 self.errors.push(ModuleNameError::Builtin {
                     module: self.entry.module().clone(),
@@ -12296,6 +13228,10 @@ impl<'a> ReferenceResolver<'a> {
                 declaration_span, ..
             } => {
                 self.reassigned.insert(declaration_span.start());
+                if type_changing {
+                    self.type_changing_assignments
+                        .insert(declaration_span.start());
+                }
                 None
             }
         };
@@ -13230,7 +14166,9 @@ impl<'a> StaticEffectAnalyzer<'a> {
                     ExpressionIntrinsic::Glob => {
                         self.summary.push(ModuleEffect::FilesystemRead, call_span);
                     }
-                    ExpressionIntrinsic::Float | ExpressionIntrinsic::Int => {}
+                    ExpressionIntrinsic::Float
+                    | ExpressionIntrinsic::Int
+                    | ExpressionIntrinsic::Number => {}
                 }
                 return;
             }
@@ -15045,7 +15983,8 @@ impl<'a> ModuleProgramLoader<'a> {
                 return Self::stopped_outcome(&control);
             }
         }
-        let types_result = ModuleTypeRegistry::analyze(&sources, &aliases, &names, &control);
+        let types_result =
+            ModuleTypeRegistry::analyze(&graph, &sources, &aliases, &names, &control);
         if control.is_cancelled() {
             return Self::stopped_outcome(&control);
         }
@@ -15590,6 +16529,8 @@ struct SyntaxMetrics {
     comprehension_spans: Vec<Span>,
     slice_spans: Vec<Span>,
     has_inline_map_candidate: bool,
+    has_numeric_literal: bool,
+    has_value_binding: bool,
 }
 
 impl SyntaxMetrics {
@@ -15602,6 +16543,8 @@ impl SyntaxMetrics {
             comprehension_spans: Vec::new(),
             slice_spans: Vec::new(),
             has_inline_map_candidate: false,
+            has_numeric_literal: false,
+            has_value_binding: false,
         };
         metrics.statements(script.statements());
         metrics
@@ -15639,6 +16582,7 @@ impl SyntaxMetrics {
                 }
             }
             StatementKind::Declaration(declaration) => {
+                self.has_value_binding = true;
                 self.pattern(&declaration.pattern);
                 if let Some(annotation) = &declaration.type_annotation {
                     self.type_reference(annotation, 1);
@@ -15646,10 +16590,12 @@ impl SyntaxMetrics {
                 self.expression(&declaration.value);
             }
             StatementKind::IndexedAssignment(assignment) => {
+                self.has_value_binding = true;
                 self.expression(&assignment.index);
                 self.expression(&assignment.value);
             }
             StatementKind::Assignment(assignment) => {
+                self.has_value_binding = true;
                 self.expression(&assignment.value);
             }
             StatementKind::Environment(opaal_syntax::EnvironmentStatement::Export {
@@ -15810,7 +16756,11 @@ impl SyntaxMetrics {
                     self.pattern_nodes(payload);
                 }
             }
-            Pattern::Wildcard(_) | Pattern::Literal(_) | Pattern::Binding(_) => {}
+            Pattern::Literal(literal) => {
+                self.has_numeric_literal |=
+                    matches!(literal.kind(), LiteralKind::Integer | LiteralKind::Float);
+            }
+            Pattern::Wildcard(_) | Pattern::Binding(_) => {}
         }
     }
 
@@ -15818,6 +16768,8 @@ impl SyntaxMetrics {
         self.nodes += 1;
         match expression.kind() {
             ExpressionKind::Literal(literal) => {
+                self.has_numeric_literal |=
+                    matches!(literal.kind(), LiteralKind::Integer | LiteralKind::Float);
                 if let LiteralKind::DoubleQuoted(parts) = literal.kind() {
                     self.word_parts(parts);
                 }
@@ -16072,6 +17024,21 @@ impl SyntaxMetrics {
             RedirectionKind::Duplicate { .. } | RedirectionKind::Close { .. } => {}
         }
     }
+}
+
+pub(crate) fn raw_script_requires_type_analysis(script: &Script) -> bool {
+    let metrics = SyntaxMetrics::for_script(script);
+    metrics.has_numeric_literal
+        || metrics.has_value_binding
+        || metrics.type_depth != 0
+        || metrics.has_inline_map_candidate
+        || script.module_imports().next().is_some()
+        || script.statements().iter().any(|statement| {
+            matches!(
+                statement.kind(),
+                StatementKind::NominalType(_) | StatementKind::VariantType(_)
+            )
+        })
 }
 
 /// A failure in the closed opaal module-alias and re-export namespace.
@@ -16464,6 +17431,11 @@ pub(crate) fn slice_target_expectation<'a>(
 /// A failure while resolving annotations or validating a known function call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModuleTypeError {
+    NumberLiteral {
+        module: ModuleId,
+        span: Span,
+        reason: crate::DecimalNumberError,
+    },
     UnknownType {
         module: ModuleId,
         name: String,
@@ -16736,7 +17708,8 @@ impl ModuleTypeError {
     #[must_use]
     pub const fn module(&self) -> &ModuleId {
         match self {
-            Self::UnknownType { module, .. }
+            Self::NumberLiteral { module, .. }
+            | Self::UnknownType { module, .. }
             | Self::UnknownQualifiedReference { module, .. }
             | Self::InvalidTypeArity { module, .. }
             | Self::CallArity { module, .. }
@@ -16783,7 +17756,8 @@ impl ModuleTypeError {
 
     const fn primary_span(&self) -> Span {
         match self {
-            Self::UnknownType { span, .. }
+            Self::NumberLiteral { span, .. }
+            | Self::UnknownType { span, .. }
             | Self::UnknownQualifiedReference { span, .. }
             | Self::InvalidTypeArity { span, .. } => *span,
             Self::CallArity { call_span, .. }
@@ -16834,6 +17808,10 @@ impl ModuleTypeError {
     #[must_use]
     pub fn diagnostic(&self) -> Diagnostic {
         match self {
+            Self::NumberLiteral { span, .. } => {
+                Diagnostic::new(Severity::Error, "SIG035", self.to_string())
+                    .with_primary(*span, "invalid Number literal")
+            }
             Self::UnknownType { span, name, .. } => {
                 Diagnostic::new(Severity::Error, "SIG001", self.to_string())
                     .with_primary(*span, format!("unknown value type `{name}`"))
@@ -17074,8 +18052,10 @@ impl ModuleTypeError {
                 .with_primary(*span, format!("this target is `{actual}`, expected a List"))
                 .with_secondary(*declaration_span, "binding type declared here"),
             Self::IndexedAssignmentIndexMismatch { span, actual, .. } => {
-                Diagnostic::new(Severity::Error, "SIG024", self.to_string())
-                    .with_primary(*span, format!("this index is `{actual}`, expected Int"))
+                Diagnostic::new(Severity::Error, "SIG024", self.to_string()).with_primary(
+                    *span,
+                    format!("this index is `{actual}`, expected Int or an integral Number"),
+                )
             }
             Self::SliceTargetMismatch { span, actual, .. } => {
                 Diagnostic::new(Severity::Error, "SIG031", self.to_string()).with_primary(
@@ -17084,8 +18064,10 @@ impl ModuleTypeError {
                 )
             }
             Self::SliceEndpointMismatch { span, actual, .. } => {
-                Diagnostic::new(Severity::Error, "SIG032", self.to_string())
-                    .with_primary(*span, format!("this endpoint is `{actual}`, expected Int"))
+                Diagnostic::new(Severity::Error, "SIG032", self.to_string()).with_primary(
+                    *span,
+                    format!("this endpoint is `{actual}`, expected Int or an integral Number"),
+                )
             }
             Self::AssignmentMismatch {
                 assignment_span,
@@ -17204,6 +18186,9 @@ impl ModuleTypeError {
 impl fmt::Display for ModuleTypeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NumberLiteral { reason, .. } => {
+                write!(formatter, "invalid Number literal: {reason}")
+            }
             Self::IfArmMismatch {
                 expected, actual, ..
             } => {
@@ -17438,7 +18423,7 @@ impl fmt::Display for ModuleTypeError {
             ),
             Self::IndexedAssignmentIndexMismatch { module, actual, .. } => write!(
                 formatter,
-                "module `{}` uses index `{actual}`; indexed assignment requires Int",
+                "module `{}` uses index `{actual}`; indexed assignment requires Int or an integral Number",
                 module.path().display()
             ),
             Self::SliceTargetMismatch { module, actual, .. } => write!(
@@ -17448,7 +18433,7 @@ impl fmt::Display for ModuleTypeError {
             ),
             Self::SliceEndpointMismatch { module, actual, .. } => write!(
                 formatter,
-                "module `{}` uses `{actual}` as a slice endpoint; a slice requires Int endpoints",
+                "module `{}` uses `{actual}` as a slice endpoint; a slice requires Int or integral Number endpoints",
                 module.path().display()
             ),
             Self::AssignmentMismatch {
@@ -17747,6 +18732,33 @@ impl ModuleGraph {
     #[must_use]
     pub fn imports(&self) -> &[ModuleImport] {
         &self.imports
+    }
+
+    fn dependency_order(&self, control: &AnalysisControl) -> Vec<ModuleId> {
+        fn visit(
+            graph: &ModuleGraph,
+            module: &ModuleId,
+            control: &AnalysisControl,
+            visited: &mut BTreeSet<ModuleId>,
+            order: &mut Vec<ModuleId>,
+        ) {
+            if control.is_cancelled() || !visited.insert(module.clone()) {
+                return;
+            }
+            for index in graph.outgoing.get(module).into_iter().flatten() {
+                visit(
+                    graph,
+                    graph.imports[*index].target(),
+                    control,
+                    visited,
+                    order,
+                );
+            }
+            order.push(module.clone());
+        }
+        let mut order = Vec::new();
+        visit(self, self.root(), control, &mut BTreeSet::new(), &mut order);
+        order
     }
 
     /// Adds one resolved import if its importer is known and it does not close a

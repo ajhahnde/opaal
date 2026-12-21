@@ -109,7 +109,7 @@ fn call_and_return_errors_are_precise() {
     // A non-callable callee.
     assert!(matches!(
         err("let x = 5\nx(1)"),
-        RuntimeErrorKind::NotCallable { actual: "int" }
+        RuntimeErrorKind::NotCallable { actual: "number" }
     ));
 
     // An unknown function name.

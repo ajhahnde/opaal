@@ -4476,16 +4476,30 @@ mod interactive_retention_tests {
         submit(&mut session, "import std::list as list").unwrap();
         submit(&mut session, "let observed = [1, 2]").unwrap();
         submit(&mut session, "let captured = 1").unwrap();
-        for text in [
-            "list::map(observed, {|x| x + 1})",
-            "list::map([1], {|x| captured})",
-            "let copied = observed\nlist::map(copied, {|x| x + 1})",
-            "let prior = captured\nlist::map([1], {|x| prior})",
+        for (text, expected) in [
+            ("list::map(observed, {|x| x + 1})", vec!["2", "3"]),
+            ("list::map([1], {|x| captured})", vec!["1"]),
+            (
+                "let copied = observed\nlist::map(copied, {|x| x + 1})",
+                vec!["2", "3"],
+            ),
+            (
+                "let prior = captured\nlist::map([1], {|x| prior})",
+                vec!["1"],
+            ),
         ] {
-            let failure = submit(&mut session, text).unwrap_err();
-            assert!(matches!(failure, SubmitError::Runtime { .. }));
-            assert!(failure.render().contains("cannot infer type argument `U`"));
+            let Value::List(items) = submit(&mut session, text).unwrap().1 else {
+                panic!("expected numeric list");
+            };
+            assert_eq!(items.len(), expected.len());
+            for (item, expected) in items.iter().zip(expected) {
+                assert!(matches!(item, Value::Number(n) if n.to_string() == expected));
+            }
         }
+        submit(&mut session, "let erased: Any = captured").unwrap();
+        let failure = submit(&mut session, "list::map([1], {|x| erased})").unwrap_err();
+        assert!(matches!(failure, SubmitError::Runtime { .. }));
+        assert!(failure.render().contains("cannot infer type argument `U`"));
         submit(
             &mut session,
             "def fixed(ignored: Any) -> List[Int] { return [1] }",

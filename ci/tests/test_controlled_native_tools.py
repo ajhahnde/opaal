@@ -729,7 +729,7 @@ class NativeReferenceTests(unittest.TestCase):
 
     def test_frozen_inventory_and_independent_saved_expectations(self):
         rows, inventory = corpus(ROOT / FIXTURES)
-        self.assertEqual((len(rows), len(inventory["saved_cases"]), len(inventory["live_cases"])), (64, 60, 56))
+        self.assertEqual((len(rows), len(inventory["saved_cases"]), len(inventory["live_cases"])), (68, 64, 59))
         self.assertEqual(inventory["real_checker_cases"], ["clean", "findings", "negative-manifest", "invalid-toml"])
         for row in rows:
             if row["name"] not in inventory["saved_cases"]:

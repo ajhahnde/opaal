@@ -1,6 +1,6 @@
 # Docker image checks
 
-The example projects require OPAAL `>=1.13.0,<2.0.0`. Saved-input checks need no
+The example projects require OPAAL `>=1.14.0,<2.0.0`. Saved-input checks need no
 Docker executable, daemon, account configuration, or network connection.
 `policy.opaal` is the shared pure policy for saved and live data.
 

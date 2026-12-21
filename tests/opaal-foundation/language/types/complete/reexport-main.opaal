@@ -7,7 +7,7 @@ def inspect(box: api::model::Box[Int]) -> Int
     return value
 }
 
-let box = api::model::Box { value: 11 }
+let box: api::model::Box[Int] = api::model::Box { value: 11 }
 let value = api::model::unwrap(box)
 let maybe = api::model::Maybe::Some(value)
 

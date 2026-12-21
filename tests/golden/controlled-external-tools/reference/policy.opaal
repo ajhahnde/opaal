@@ -6,9 +6,10 @@ import {
 def valid_comment(input: Any) -> Bool
 {
     let comment: Record = input
-    let code: Int = comment.code
+    let code: Number = comment.code
+    let integer_code: Int = @int(code)
     let level: String = comment.level
-    if code > 99999 || code <= 0 {
+    if code != integer_code || integer_code > 99999 || integer_code <= 0 {
         throw "Invalid checker finding."
     }
     if level != "error" && level != "warning" && level != "info" && level != "style" {

@@ -90,7 +90,7 @@ fn cancellation_at_every_poll_remains_primary_through_catch() {
 fn domain_errors_keep_source_and_stack_and_can_be_rethrown() {
     for body in [
         "math::sqrt(-1.0)",
-        "math::abs((-9223372036854775807 - 1))",
+        "math::abs(@int(-9223372036854775807 - 1))",
         "math::clamp(1, 2, 0)",
     ] {
         let source = format!(

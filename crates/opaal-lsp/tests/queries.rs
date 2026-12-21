@@ -205,7 +205,7 @@ fn math_aliases_signatures_completion_and_diagnostics_use_the_shared_catalog() {
     )
     .unwrap();
     assert_eq!(result["activeParameter"], 2);
-    assert_eq!(result["signatures"].as_array().unwrap().len(), 2);
+    assert_eq!(result["signatures"].as_array().unwrap().len(), 3);
     assert_eq!(
         result["signatures"][0]["label"],
         "std::math::clamp(value: Int, min: Int, max: Int) -> Int"
@@ -213,6 +213,10 @@ fn math_aliases_signatures_completion_and_diagnostics_use_the_shared_catalog() {
     assert_eq!(
         result["signatures"][1]["label"],
         "std::math::clamp(value: Float, min: Float, max: Float) -> Float"
+    );
+    assert_eq!(
+        result["signatures"][2]["label"],
+        "std::math::clamp(value: Number, min: Number, max: Number) -> Number"
     );
     let completion = request(
         &workspace,
@@ -267,7 +271,7 @@ fn math_aliases_signatures_completion_and_diagnostics_use_the_shared_catalog() {
             .contains("no implicit conversion")
     );
     for invalid in [
-        "api::math::min(1, 2.0)",
+        "api::math::min(@int(1), @float(2.0))",
         "api::math::abs()",
         "api::math::unknown(1)",
     ] {
@@ -583,6 +587,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
         "let message = library::greet('world')\n",
         "let copied = library::greet\n",
         "let whole = @int(3.9)\n",
+        "let decimal = @number(whole)\n",
         "let home = @env('HOME')\n",
         "let files = @glob('*.opaal')\n",
         "let latest = @status\n",
@@ -697,7 +702,7 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     .unwrap();
     let intrinsic_hover = intrinsic_hover["contents"]["value"].as_str().unwrap();
     assert!(
-        intrinsic_hover.contains("@int(value: Int | Float) -> Int"),
+        intrinsic_hover.contains("@int(value: Number | Int | Float) -> Int"),
         "{intrinsic_hover}"
     );
 
@@ -712,9 +717,40 @@ fn semantic_completion_hover_and_signature_help_use_shared_program_data() {
     .unwrap();
     assert_eq!(
         intrinsic_signature["signatures"][0]["label"],
-        "@int(value: Int | Float) -> Int"
+        "@int(value: Number | Int | Float) -> Int"
     );
     assert_eq!(intrinsic_signature["activeParameter"], 0);
+
+    let number_call = root.find("@number(whole)").unwrap();
+    let number_completion = request(
+        &workspace,
+        PositionEncoding::Utf16,
+        &control,
+        "textDocument/completion",
+        positional(&root_uri, root, number_call + 3, PositionEncoding::Utf16),
+    )
+    .unwrap();
+    assert!(
+        number_completion
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate["label"] == "@number")
+    );
+    let number_hover = request(
+        &workspace,
+        PositionEncoding::Utf16,
+        &control,
+        "textDocument/hover",
+        positional(&root_uri, root, number_call + 1, PositionEncoding::Utf16),
+    )
+    .unwrap();
+    assert!(
+        number_hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("@number(value: Number | Int | Float) -> Number")
+    );
 
     let env_call = root.find("@env('HOME')").unwrap() + 1;
     let env_hover = request(
@@ -2069,7 +2105,7 @@ fn tuple_pattern_bindings_have_independent_hover_types_and_utf16_locations() {
     let mut workspace = Workspace::new();
     workspace.open(uri.clone(), 1, text.into()).unwrap();
     for encoding in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
-        for (binding, ty, character) in [("count", "Int", 5), ("label", "String", 12)] {
+        for (binding, ty, character) in [("count", "Number", 5), ("label", "String", 12)] {
             let offset = text.rfind(binding).unwrap();
             let query = |method| {
                 request(
@@ -2115,7 +2151,7 @@ fn loop_hover_and_definition_follow_each_binding_in_both_encodings() {
     let mut workspace = Workspace::new();
     workspace.open(uri.clone(), 1, text.into()).unwrap();
     for encoding in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
-        for (name, ty) in [("index", "Int"), ("item", "Int"), ("label", "String")] {
+        for (name, ty) in [("index", "Int"), ("item", "Number"), ("label", "String")] {
             let declaration = text.find(name).unwrap();
             let reference = text.rfind(name).unwrap();
             let query = |method| {
@@ -2174,7 +2210,7 @@ fn tuple_hover_preserves_unknown_any_and_empty_slot_evidence() {
         ("unproven", "unknown"),
         ("declared", "Any"),
         ("empty", "empty list"),
-        ("typed", "List[Int]"),
+        ("typed", "List[Number]"),
     ] {
         let hover = request(
             &workspace,

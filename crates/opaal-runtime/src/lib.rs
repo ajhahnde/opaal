@@ -12,6 +12,7 @@ pub mod command;
 pub mod context;
 pub mod convert;
 pub mod data;
+mod decimal;
 pub mod directory;
 mod docker;
 pub mod documentation;
@@ -28,6 +29,7 @@ pub mod intrinsic;
 pub mod job;
 pub mod lifetime;
 pub mod module;
+mod numeric_literal;
 pub mod operation;
 pub mod operational;
 pub mod outcome;
@@ -46,6 +48,7 @@ pub mod structured;
 mod value;
 pub mod workflow;
 
+pub use decimal::{DecimalNumber, DecimalNumberError, DecimalOperationError};
 pub use environment::{
     Environment, EnvironmentSnapshotError, HostEnvironmentLimitKind, HostEnvironmentLimits,
     InvalidEnvironmentComponent, NativeSessionSnapshot, NativeSessionSnapshotError,

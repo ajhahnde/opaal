@@ -14,7 +14,12 @@ export action check_saved() -> Bool
     mut report = {}
     try {
         let saved: Record = data::json_decode(io::read_stdin(1048576))
-        report = policy::checked(saved.code, saved.findings, saved.manifest)
+        let code: Number = saved.code
+        let status: Int = @int(code)
+        if code != status {
+            throw "Checker acquisition failed."
+        }
+        report = policy::checked(status, saved.findings, saved.manifest)
     } catch error {
         throw "Saved repository input failed."
     }

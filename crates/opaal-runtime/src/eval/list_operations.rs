@@ -10,7 +10,7 @@ use super::{
     CallableValue, Eval, EvaluationPolicy, Evaluator, PureEvaluationHost, RuntimeArgument,
     RuntimeErrorKind,
 };
-use crate::module::{CallableKind, NominalTypeId, ValueType, substitute_type};
+use crate::module::{NominalTypeId, ValueType, substitute_type};
 use crate::operation::{CallbackShape, OperationDescriptor, OperationError, StandardOperation};
 use crate::{Callable, Value};
 
@@ -39,8 +39,11 @@ impl Evaluator<'_, '_> {
         if let Some(expected) = expected_result {
             unify_type(overload.result(), expected, &mut types);
         }
-        for ((value, result_type), parameter) in
-            values.iter().zip(result_types).zip(overload.parameters())
+        for (index, ((value, result_type), parameter)) in values
+            .iter()
+            .zip(result_types)
+            .zip(overload.parameters())
+            .enumerate()
         {
             if let Some(relation) = parameter.callback() {
                 let (_, shape) = self.callback_shape(value, descriptor, span)?;
@@ -48,10 +51,7 @@ impl Evaluator<'_, '_> {
                     .infer_operation(relation, &mut types)
                     .map_err(|message| self.invalid_callback(descriptor, message, span))?;
             } else {
-                let crate::operation::OperationInputType::Value(expected) = parameter.input()
-                else {
-                    unreachable!("value input")
-                };
+                let expected = descriptor.inference_input(index);
                 let declared = result_type.clone();
                 let actual = if let Some(declared) = declared {
                     Some(declared)
@@ -178,31 +178,14 @@ impl Evaluator<'_, '_> {
                 span,
             ));
         };
+        let shape = function.resolved_callback_shape();
         let mut function = function.clone();
-        let mut captured = function.captured_type_arguments.clone();
-        for parameter in &function.family.type_parameters {
-            captured.remove(parameter.name());
+        for (parameter, value_type) in function.parameters.iter_mut().zip(&shape.parameters) {
+            parameter.value_type = value_type.clone();
         }
-        for parameter in &mut function.parameters {
-            parameter.value_type = substitute_type(&parameter.value_type, &captured);
+        if function.result_type.is_some() {
+            function.result_type = Some(shape.result.clone());
         }
-        function.result_type = function
-            .result_type
-            .as_ref()
-            .map(|result| substitute_type(result, &captured));
-        let shape = CallbackShape {
-            action: function
-                .binding_types
-                .function_signature(function.family.source.id(), function.family.origin_span)
-                .is_some_and(|signature| signature.kind() == CallableKind::Action),
-            generics: function.family.type_parameters.clone(),
-            parameters: function
-                .parameters
-                .iter()
-                .map(|parameter| parameter.value_type.clone())
-                .collect(),
-            result: function.result_type.clone().unwrap_or(ValueType::Any),
-        };
         Ok((function, shape))
     }
 
@@ -412,8 +395,22 @@ impl Evaluator<'_, '_> {
                 | StandardOperation::Sort
         ) {
             let count = if matches!(operation, StandardOperation::Take | StandardOperation::Drop) {
-                let Value::Int(count) = arguments[1] else {
-                    unreachable!("validated count")
+                let count = match arguments[1] {
+                    Value::Int(count) => count,
+                    Value::Number(number) => {
+                        self.check_cancel(span)?;
+                        self.charge(span)?;
+                        crate::operation::decimal_position(
+                            number,
+                            if operation == StandardOperation::Take {
+                                "take"
+                            } else {
+                                "drop"
+                            },
+                        )
+                        .map_err(|error| self.operation(error, span))?
+                    }
+                    _ => unreachable!("validated count"),
                 };
                 if count < 0 {
                     return Err(self.invalid_callback(
@@ -665,9 +662,23 @@ impl Evaluator<'_, '_> {
         Ok(Value::list(output))
     }
 
-    fn compare_list_keys(&mut self, left: &Value, right: &Value, span: Span) -> Eval<Ordering> {
+    pub(super) fn compare_list_keys(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        span: Span,
+    ) -> Eval<Ordering> {
         self.check_cancel(span)?;
         self.charge(span)?;
+        if let Some(result) = crate::operation::decimal_order(left, right, &mut || {
+            self.check_cancel(span)?;
+            self.charge(span)
+        }) {
+            return result.map_err(|error| match error {
+                crate::decimal::KernelError::Interrupted(abort) => abort,
+                _ => unreachable!("finite numeric comparison cannot fail"),
+            });
+        }
         match (left, right) {
             (Value::String(left), Value::String(right)) => {
                 self.compare_key_bytes(left.as_bytes(), right.as_bytes(), span)

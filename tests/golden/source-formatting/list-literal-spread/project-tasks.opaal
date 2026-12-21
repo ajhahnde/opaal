@@ -1,7 +1,7 @@
 def result() -> Int
 {
-    let defaults = [1, 2]
-    let values = [...defaults, 5]
+    let defaults: List[Int] = [1, 2]
+    let values: List[Int] = [...defaults, 5]
     return values[2]
 }
 action readiness() -> Int

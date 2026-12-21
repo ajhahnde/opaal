@@ -1,10 +1,10 @@
 export { summarize }
 
-action summarize(value: Number) -> Number
+action summarize(value: List[Number]) -> Number
 {
     effects {
     }
 
-    return value
+    return value[0]
 }
 task summarize = summarize

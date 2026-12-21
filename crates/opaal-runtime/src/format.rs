@@ -15,17 +15,21 @@
 //! such problem and stays lazy, serializing one value per pull.
 
 use std::cell::RefCell;
+use std::convert::Infallible;
 use std::fmt::Write as _;
+use std::io::{self, Read};
 use std::rc::Rc;
 
 use serde::Deserializer;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
 use crate::convert::{Codec, DecodeStep, Decoder, decode};
+use crate::decimal::{Kernel, KernelError};
 use crate::eval::{CancelReason, RuntimeError};
 use crate::stream::{StreamPull, ValueStream};
 use crate::structured::LineCarry;
 use crate::value::{Record, Table, Value};
+use crate::{DecimalNumber, DecimalNumberError};
 
 /// How `from json` reads a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -157,16 +161,22 @@ impl FromJson {
         }
 
         let duplicate = Rc::new(RefCell::new(None));
-        let mut deserializer = serde_json::Deserializer::from_slice(&input);
+        let numbers = Rc::new(RefCell::new(NumberCapture::default()));
+        let reader = ExactNumberReader::new(&input, Rc::clone(&numbers));
+        let mut deserializer = serde_json::Deserializer::from_reader(reader);
         let parsed = match deserializer.deserialize_any(ValueVisitor {
             duplicate: Rc::clone(&duplicate),
+            numbers: Rc::clone(&numbers),
         }) {
             Ok(value) => value,
-            Err(error) => return Some(parse_error(&input, &error, &duplicate)),
+            Err(error) => return Some(parse_error(&input, &error, &duplicate, &numbers)),
         };
         // A document with trailing non-whitespace is malformed, not a prefix.
         if let Err(error) = deserializer.end() {
-            return Some(parse_error(&input, &error, &duplicate));
+            return Some(parse_error(&input, &error, &duplicate, &numbers));
+        }
+        if let Some(offset) = numbers.borrow().invalid_token {
+            return Some(FromJsonStep::Malformed { offset });
         }
 
         match self.mode {
@@ -194,12 +204,16 @@ fn parse_error(
     input: &[u8],
     error: &serde_json::Error,
     duplicate: &Rc<RefCell<Option<String>>>,
+    numbers: &Rc<RefCell<NumberCapture>>,
 ) -> FromJsonStep {
     if let Some(key) = duplicate.borrow_mut().take() {
         return FromJsonStep::DuplicateKey { key };
     }
     FromJsonStep::Malformed {
-        offset: byte_offset(input, error.line(), error.column()),
+        offset: numbers
+            .borrow()
+            .decimal_fault
+            .unwrap_or_else(|| byte_offset(input, error.line(), error.column())),
     }
 }
 
@@ -232,6 +246,125 @@ fn byte_offset(input: &[u8], line: usize, column: usize) -> usize {
     offset.min(line_end)
 }
 
+/// JSON number tokens share the decimal constructor, with JSON's tighter
+/// initial-sign and leading-zero grammar. Both decoders own their token scan.
+pub(crate) fn json_number<E>(
+    bytes: &[u8],
+    poll: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<DecimalNumber, KernelError<E>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| DecimalNumberError::InvalidSyntax)?;
+    let unsigned = bytes.strip_prefix(b"-").unwrap_or(bytes);
+    if matches!(unsigned, [b'0', b'0'..=b'9', ..])
+        || !unsigned.first().is_some_and(u8::is_ascii_digit)
+    {
+        return Err(DecimalNumberError::InvalidSyntax.into());
+    }
+    Kernel::new(poll).parse(text)
+}
+
+pub(crate) fn json_number_byte(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+}
+
+/// A single in-flight numeric token from the original JSON document.
+#[derive(Default)]
+struct NumberCapture {
+    pending: Option<DecimalNumber>,
+    invalid_token: Option<usize>,
+    decimal_fault: Option<usize>,
+}
+
+/// Retain serde's existing structural parser and offsets while ensuring it
+/// never converts an admitted Number through binary64. Each valid number is
+/// presented as a zero followed by whitespace of the same byte length, and
+/// its exact value is consumed by the corresponding numeric visitor call.
+/// No document key or string is interpreted as transport metadata.
+struct ExactNumberReader<'a> {
+    input: &'a [u8],
+    cursor: usize,
+    token_end: usize,
+    masked: bool,
+    in_string: bool,
+    escaped: bool,
+    numbers: Rc<RefCell<NumberCapture>>,
+}
+
+impl<'a> ExactNumberReader<'a> {
+    fn new(input: &'a [u8], numbers: Rc<RefCell<NumberCapture>>) -> Self {
+        Self {
+            input,
+            cursor: 0,
+            token_end: 0,
+            masked: false,
+            in_string: false,
+            escaped: false,
+            numbers,
+        }
+    }
+}
+
+impl Read for ExactNumberReader<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let Some(&byte) = self.input.get(self.cursor) else {
+            return Ok(0);
+        };
+        let Some(slot) = output.first_mut() else {
+            return Ok(0);
+        };
+        *slot = byte;
+        if self.cursor < self.token_end {
+            if self.masked {
+                *slot = b' ';
+            }
+        } else if self.in_string {
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.in_string = false;
+            }
+        } else if byte == b'"' {
+            self.in_string = true;
+        } else if matches!(byte, b'-' | b'0'..=b'9') {
+            self.token_end = self.cursor
+                + self.input[self.cursor..]
+                    .iter()
+                    .take(crate::decimal::TOKEN_LIMIT + 1)
+                    .take_while(|byte| json_number_byte(**byte))
+                    .count();
+            let mut numbers = self.numbers.borrow_mut();
+            match json_number(&self.input[self.cursor..self.token_end], &mut || {
+                Ok::<_, Infallible>(())
+            }) {
+                Ok(number) => {
+                    // The structural parser consumes a number before crossing
+                    // the next value delimiter. A pending token is never a queue.
+                    if numbers.pending.replace(number).is_some() {
+                        return Err(io::Error::other("unconsumed JSON numeric token"));
+                    }
+                    self.masked = true;
+                    *slot = b'0';
+                }
+                Err(KernelError::Input(DecimalNumberError::InvalidSyntax)) => {
+                    // Let serde report the released syntax offset. An invalid
+                    // numeric token can never yield a successful document.
+                    numbers.invalid_token.get_or_insert(self.cursor);
+                    self.masked = false;
+                }
+                Err(KernelError::Input(_)) => {
+                    numbers.decimal_fault = Some(self.cursor);
+                    return Err(io::Error::other("JSON number cannot be represented"));
+                }
+                Err(KernelError::Interrupted(never)) => match never {},
+                _ => unreachable!("JSON numbers are exact inputs"),
+            }
+        }
+        self.cursor += 1;
+        Ok(1)
+    }
+}
+
 /// Builds a [`Value`] directly from a serde data stream.
 ///
 /// Parsing through a visitor rather than into `serde_json::Value` is what keeps
@@ -243,6 +376,22 @@ struct ValueVisitor {
     /// Receives the repeated key when an object violates the record contract,
     /// so the caller can classify the failure without reading error text.
     duplicate: Rc<RefCell<Option<String>>>,
+    numbers: Rc<RefCell<NumberCapture>>,
+}
+
+impl ValueVisitor {
+    fn number<E: de::Error>(self) -> Result<Value, E> {
+        let mut numbers = self.numbers.borrow_mut();
+        if let Some(number) = numbers.pending.take() {
+            return Ok(Value::Number(number));
+        }
+        if numbers.invalid_token.is_some() {
+            // Some invalid tokens have a valid numeric prefix. Its value is
+            // immaterial: structural parsing must still reject the document.
+            return Ok(Value::Null);
+        }
+        Err(de::Error::custom("missing exact JSON number"))
+    }
 }
 
 impl<'de> Visitor<'de> for ValueVisitor {
@@ -264,21 +413,16 @@ impl<'de> Visitor<'de> for ValueVisitor {
         Ok(Value::Bool(value))
     }
 
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Value, E> {
-        Ok(Value::Int(value))
+    fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Value, E> {
+        self.number()
     }
 
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Value, E> {
-        // An unsigned value beyond i64 keeps its magnitude as a float rather
-        // than wrapping into a negative integer.
-        i64::try_from(value).map_or_else(
-            |_| float_value(value as f64),
-            |integer| Ok(Value::Int(integer)),
-        )
+    fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Value, E> {
+        self.number()
     }
 
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Value, E> {
-        float_value(value)
+    fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Value, E> {
+        self.number()
     }
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Value, E> {
@@ -289,6 +433,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
         let mut items = Vec::new();
         while let Some(item) = access.next_element_seed(ValueSeed {
             duplicate: Rc::clone(&self.duplicate),
+            numbers: Rc::clone(&self.numbers),
         })? {
             items.push(item);
         }
@@ -300,6 +445,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
         while let Some(key) = access.next_key::<String>()? {
             let value = access.next_value_seed(ValueSeed {
                 duplicate: Rc::clone(&self.duplicate),
+                numbers: Rc::clone(&self.numbers),
             })?;
             entries.push((key, value));
         }
@@ -317,24 +463,11 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 }
 
-/// Rejects a non-finite number, which the `Float` family does not admit.
-fn float_value<E: de::Error>(value: f64) -> Result<Value, E> {
-    crate::value::FiniteFloat::new(value)
-        .map(Value::from)
-        .map_err(|_| de::Error::custom("a JSON number that is not finite"))
-}
-
-/// Use the stream parser's exact numeric conversion for an explicit JSON token.
-pub(crate) fn json_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
-    deserializer.deserialize_any(ValueVisitor {
-        duplicate: Rc::new(RefCell::new(None)),
-    })
-}
-
 /// Threads [`ValueVisitor`] and its duplicate-key slot through nested arrays
 /// and objects.
 struct ValueSeed {
     duplicate: Rc<RefCell<Option<String>>>,
+    numbers: Rc<RefCell<NumberCapture>>,
 }
 
 impl<'de> de::DeserializeSeed<'de> for ValueSeed {
@@ -343,6 +476,7 @@ impl<'de> de::DeserializeSeed<'de> for ValueSeed {
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
         deserializer.deserialize_any(ValueVisitor {
             duplicate: self.duplicate,
+            numbers: self.numbers,
         })
     }
 }
@@ -433,6 +567,9 @@ fn write_value(out: &mut String, value: &Value) -> Option<()> {
         Value::Int(integer) => {
             // Ignoring the result: writing into a String cannot fail.
             let _ = write!(out, "{integer}");
+        }
+        Value::Number(value) => {
+            let _ = write!(out, "{value}");
         }
         Value::Float(float) => {
             let number = serde_json::Number::from_f64(float.get())?;
@@ -673,6 +810,7 @@ fn line_encoding(value: &Value) -> Option<Vec<u8>> {
         Value::Bool(flag) => (if *flag { "true" } else { "false" }).to_owned(),
         Value::Int(integer) => integer.to_string(),
         Value::Float(float) => float.to_string(),
+        Value::Number(value) => value.to_string(),
         Value::String(text) => text.as_ref().to_owned(),
         Value::Duration(duration) => duration.to_string(),
         Value::ByteSize(size) => size.to_string(),

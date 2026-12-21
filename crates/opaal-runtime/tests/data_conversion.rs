@@ -122,7 +122,7 @@ fn strict_json_roots_order_unicode_and_canonical_round_trips() {
 }
 
 #[test]
-fn numeric_conversion_is_identical_to_the_existing_stream_decoder() {
+fn numeric_conversion_is_exact_in_both_json_decoders() {
     for input in [
         "9223372036854775807",
         "9223372036854775808",
@@ -138,7 +138,14 @@ fn numeric_conversion_is_identical_to_the_existing_stream_decoder() {
     ] {
         match pipeline(input.as_bytes()) {
             FromJsonStep::Value(expected) => {
-                assert_eq!(decode(input.as_bytes()), expected, "{input}")
+                assert!(
+                    matches!(expected, Value::Number(number) if number == input.parse::<opaal_runtime::DecimalNumber>().unwrap()),
+                    "{input}"
+                );
+                assert!(
+                    matches!(decode(input.as_bytes()), Value::Number(number) if number == input.parse::<opaal_runtime::DecimalNumber>().unwrap()),
+                    "{input}"
+                );
             }
             FromJsonStep::Malformed { .. } => assert!(
                 message(
@@ -150,6 +157,43 @@ fn numeric_conversion_is_identical_to_the_existing_stream_decoder() {
             ),
             other => panic!("numeric corpus: {other:?}"),
         }
+    }
+}
+
+#[test]
+fn decimal_json_preserves_exact_digits_and_refuses_unrepresentable_tokens_at_start() {
+    let input = br#"{"z":9007199254740993.0,"a":0.1000000000000000000000000000000001,"$serde_json::private::Number":"1.0"}"#;
+    let decoded = decode(input);
+    let Value::Record(fields) = &decoded else {
+        panic!("expected record")
+    };
+    assert!(
+        matches!(fields.get("z"), Some(Value::Number(number)) if number.to_string() == "9007199254740993")
+    );
+    assert!(
+        matches!(fields.get("a"), Some(Value::Number(number)) if number.to_string() == "0.1000000000000000000000000000000001")
+    );
+    assert_eq!(
+        fields.get("$serde_json::private::Number"),
+        Some(&Value::string("1.0"))
+    );
+    assert_eq!(data::json_encode(&decoded).unwrap(), br#"{"$serde_json::private::Number":"1.0","a":0.1000000000000000000000000000000001,"z":9007199254740993}"#);
+    for token in [
+        "1e6145".to_owned(),
+        "1e-6144".to_owned(),
+        "12345678901234567890123456789012345".to_owned(),
+        format!("0e{}", "9".repeat(4095)),
+    ] {
+        let input = format!("[0, {token}]");
+        assert!(matches!(
+            pipeline(input.as_bytes()),
+            FromJsonStep::Malformed { offset: 4 }
+        ));
+        let error = message(Value::bytes(input.into_bytes()), "data::json_decode(input)");
+        assert!(
+            error.starts_with("DATA016:") && error.contains("byte 4"),
+            "{error}"
+        );
     }
 }
 

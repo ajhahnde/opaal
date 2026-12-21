@@ -1,5 +1,5 @@
-export let [minimum, maximum] = [2, 5]
-let adjustment = 1
+export let [minimum, maximum]: List[Int] = [2, 5]
+let adjustment: Int = 1
 
 ## Accept values from minimum plus the private adjustment through maximum, inclusive.
 export def accepts(value: Int) -> Bool

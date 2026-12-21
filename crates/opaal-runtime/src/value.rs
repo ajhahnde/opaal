@@ -828,6 +828,7 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(FiniteFloat),
+    Number(crate::DecimalNumber),
     String(Arc<str>),
     Bytes(Arc<[u8]>),
     Path(NativePath),
@@ -928,6 +929,7 @@ impl Value {
             Self::Bool(_) => "bool",
             Self::Int(_) => "int",
             Self::Float(_) => "float",
+            Self::Number(_) => "number",
             Self::String(_) => "string",
             Self::Bytes(_) => "bytes",
             Self::Path(_) => "path",
@@ -947,9 +949,21 @@ impl Value {
     }
 }
 
-impl PartialEq for Value {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
+impl Value {
+    /// Total value equality with interruptible aggregate and decimal work.
+    pub(crate) fn equals_with<E>(
+        &self,
+        other: &Self,
+        poll: &mut dyn FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if let Some(result) = crate::operation::decimal_order(self, other, poll) {
+            return match result {
+                Ok(order) => Ok(order.is_eq()),
+                Err(crate::decimal::KernelError::Interrupted(error)) => Err(error),
+                _ => unreachable!("finite numeric comparison cannot fail"),
+            };
+        }
+        Ok(match (self, other) {
             (Self::Null, Self::Null) => true,
             (Self::Bool(left), Self::Bool(right)) => left == right,
             (Self::Int(left), Self::Int(right)) => left == right,
@@ -963,18 +977,81 @@ impl PartialEq for Value {
             (Self::Duration(left), Self::Duration(right)) => left == right,
             (Self::ByteSize(left), Self::ByteSize(right)) => left == right,
             (Self::List(left), Self::List(right)) | (Self::Tuple(left), Self::Tuple(right)) => {
-                left == right
+                Self::equal_items(left, right, poll)?
             }
-            (Self::Record(left), Self::Record(right)) => left == right,
-            (Self::NominalRecord(left), Self::NominalRecord(right)) => left == right,
-            (Self::Variant(left), Self::Variant(right)) => left == right,
-            (Self::Table(left), Self::Table(right)) => left == right,
+            (Self::Record(left), Self::Record(right)) => {
+                Self::equal_fields(left.entries(), right.entries(), poll)?
+            }
+            (Self::NominalRecord(left), Self::NominalRecord(right)) => {
+                left.id() == right.id()
+                    && left.type_arguments() == right.type_arguments()
+                    && Self::equal_fields(left.fields(), right.fields(), poll)?
+            }
+            (Self::Variant(left), Self::Variant(right)) => {
+                left.id() == right.id()
+                    && left.type_arguments() == right.type_arguments()
+                    && left.constructor() == right.constructor()
+                    && Self::equal_items(left.payload(), right.payload(), poll)?
+            }
+            (Self::Table(left), Self::Table(right)) => {
+                if left.columns() != right.columns() || left.rows().len() != right.rows().len() {
+                    return Ok(false);
+                }
+                for (left, right) in left.rows().iter().zip(right.rows()) {
+                    poll()?;
+                    if !Self::equal_items(left, right, poll)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
             (Self::Range(left), Self::Range(right)) => left == right,
             (Self::Status(left), Self::Status(right)) => left == right,
             (Self::Error(left), Self::Error(right)) => left == right,
             (Self::Callable(left), Self::Callable(right)) => Arc::ptr_eq(left, right),
             _ => false,
+        })
+    }
+
+    fn equal_items<E>(
+        left: &[Self],
+        right: &[Self],
+        poll: &mut dyn FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if left.len() != right.len() {
+            return Ok(false);
         }
+        for (left, right) in left.iter().zip(right) {
+            poll()?;
+            if !left.equals_with(right, poll)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn equal_fields<E>(
+        left: &[(Arc<str>, Self)],
+        right: &[(Arc<str>, Self)],
+        poll: &mut dyn FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if left.len() != right.len() {
+            return Ok(false);
+        }
+        for ((left_key, left), (right_key, right)) in left.iter().zip(right) {
+            poll()?;
+            if left_key != right_key || !left.equals_with(right, poll)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        self.equals_with(other, &mut || Ok::<_, std::convert::Infallible>(()))
+            .expect("pure value equality cannot be interrupted")
     }
 }
 
@@ -987,6 +1064,7 @@ impl fmt::Debug for Value {
             Self::Bool(value) => value.fmt(formatter),
             Self::Int(value) => value.fmt(formatter),
             Self::Float(value) => value.fmt(formatter),
+            Self::Number(value) => value.fmt(formatter),
             Self::String(value) => write_quoted(formatter, value),
             Self::Bytes(value) => {
                 formatter.write_str("bytes\"")?;
@@ -1035,6 +1113,7 @@ impl fmt::Display for Value {
             Self::Bool(value) => value.fmt(formatter),
             Self::Int(value) => value.fmt(formatter),
             Self::Float(value) => value.fmt(formatter),
+            Self::Number(value) => value.fmt(formatter),
             Self::String(value) => formatter.write_str(value),
             Self::Bytes(value) => write_bytes(formatter, value),
             Self::Path(value) => value.fmt(formatter),

@@ -2,10 +2,12 @@
 """Independent repository policy comparison; requires Python 3.11 or newer."""
 import argparse
 import datetime
+from fractions import Fraction
 import json
 import math
 import os
 from pathlib import Path
+import re
 import selectors
 import signal
 import stat
@@ -32,16 +34,22 @@ def unique_object(pairs):
     return result
 
 
-def integer(text):
-    value = int(text)
-    require(-(2 ** 63) <= value < 2 ** 63)
-    return value
-
-
 def number(text):
-    value = float(text)
-    require(math.isfinite(value))
-    return value
+    require(len(text) <= 4096)
+    match = re.fullmatch(r"(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?", text)
+    require(match is not None)
+    sign, whole, fraction, exponent = match.groups()
+    fraction = fraction or ""
+    significant = (whole + fraction).lstrip("0")
+    if not significant:
+        return Fraction(0)
+    exponent = int(exponent or "0") - len(fraction)
+    adjusted = exponent + len(significant) - 1
+    digits = significant.rstrip("0")
+    require(len(digits) <= 34 and -6143 <= adjusted <= 6144)
+    exponent += len(significant) - len(digits)
+    coefficient = int(digits) * (-1 if sign else 1)
+    return Fraction(coefficient) * Fraction(10) ** exponent
 
 
 def validate(value, depth=1):
@@ -61,18 +69,23 @@ def validate(value, depth=1):
 
 def decode(payload):
     result = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object,
-                        parse_int=integer, parse_float=number, parse_constant=number)
+                        parse_int=number, parse_float=number, parse_constant=number)
     validate(result)
     return result
 
 
+def integral(value):
+    return (type(value) in (int, Fraction) and value == int(value)
+            and -(2 ** 63) <= value < 2 ** 63)
+
+
 def checked(code, findings, manifest):
-    require(type(code) is int and code in (0, 1))
+    require(integral(code) and code in (0, 1))
     require(type(findings) is dict and type(findings.get("comments")) is list)
     comments = findings["comments"]
     require(len(comments) <= 256)
     for comment in comments:
-        require(type(comment) is dict and type(comment.get("code")) is int
+        require(type(comment) is dict and integral(comment.get("code"))
                 and 0 < comment["code"] <= 99999 and type(comment.get("level")) is str
                 and comment["level"] in ("error", "warning", "info", "style"))
     require(type(manifest) is dict and type(manifest.get("repository")) is dict)

@@ -89,8 +89,9 @@ MATCH_EXPRESSION_FIXTURES = (
 )
 
 NUMBER_ANNOTATION_FIXTURES = (
-    "after.opaal", "annotation.opaal", "authority.toml", "bad-dynamic.opaal", "bad-result.opaal",
-    "before.opaal", "opaal.toml", "project-tasks.opaal", "raw-input.opaal",
+    "after.opaal", "annotation.opaal", "arithmetic.opaal", "authority.toml",
+    "bad-binding.opaal", "bad-dynamic.opaal", "bad-result.opaal", "before.opaal",
+    "decimal-raw-input.opaal", "decimal-task.opaal", "opaal.toml", "project-tasks.opaal", "raw-input.opaal",
     "shadowed.opaal", "tools.toml", "unsupported-input.opaal",
 )
 

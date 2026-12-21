@@ -14,7 +14,7 @@ def first[T: Equal](Pair { left: left, right: right }: Pair[T]) -> T
     return left
 }
 
-let pair = Pair {
+let pair: Pair[Int] = Pair {
     left: 1,
     right: 2,
 }

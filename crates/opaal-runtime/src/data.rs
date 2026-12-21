@@ -88,6 +88,7 @@ fn encode_json(value: &Value, output: &mut LimitedJson, depth: usize) -> Result<
         Value::Null => output.append(b"null")?,
         Value::Bool(value) => output.append(if *value { b"true" } else { b"false" })?,
         Value::Int(value) => output.append(value.to_string().as_bytes())?,
+        Value::Number(value) => output.append(value.to_string().as_bytes())?,
         Value::Float(value) => {
             let number = serde_json::Number::from_f64(value.get())
                 .ok_or_else(|| ModuleError::invalid("DATA012", "JSON float is not finite"))?;

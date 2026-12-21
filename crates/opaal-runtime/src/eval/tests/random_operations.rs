@@ -291,7 +291,7 @@ fn whole_tuple_validation_evaluates_arguments_once_in_order_before_host_dispatch
     let mut host = Host::new(&[], &[]);
     assert_eq!(
         value(
-            "random::int(({'1': 1, '2': 2})[@env('next')], ({'1': 1, '2': 2})[@env('next')])",
+            "random::int(({'1': @int(1), '2': @int(2)})[@env('next')], ({'1': @int(1), '2': @int(2)})[@env('next')])",
             &mut host
         ),
         Value::Int(1)
