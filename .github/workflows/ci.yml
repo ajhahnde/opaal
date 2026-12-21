@@ -668,6 +668,17 @@ jobs:
             ${{ runner.temp }}/installed-package/
             ${{ runner.temp }}/installed-package.log
           if-no-files-found: error
+      - name: Prepare Fedora DNF package receipts for upload
+        if: always() && matrix.manager == 'dnf'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "$RUNNER_TEMP/dnf-package" ]; then
+            # Generated projects have private modes and belong to the container user.
+            sudo chown -hR -- "$(id -u):$(id -g)" "$RUNNER_TEMP/dnf-package"
+            # Verify the host runner can traverse and read every receipt before upload.
+            tar -cf - -C "$RUNNER_TEMP/dnf-package" . | sha256sum > /dev/null
+          fi
       - name: Retain Fedora DNF package receipts
         if: always() && matrix.manager == 'dnf'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
