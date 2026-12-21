@@ -279,14 +279,15 @@ EOF
     fingerprint=$(gpg --batch --with-colons --list-keys |
         awk -F: '$1 == "fpr" { print $10; exit }')
     test -n "$fingerprint"
-    gpg --batch --export "$fingerprint" > "$scratch/dnf-stage.gpg"
+    # RPM key import requires an ASCII-armored public key.
+    gpg --batch --armor --export "$fingerprint" > "$scratch/dnf-stage.asc"
     rpmsign --define "_gpg_name $fingerprint" --define "_gpg_path $GNUPGHOME" --addsign "$rpm_file"
     if rpm --checksig --verbose "$rpm_file" > "$evidence/dnf-rpm-before-key.txt" 2>&1; then
         echo "RPM signature was accepted before importing the staging key" >&2
         return 1
     fi
     grep -Fq NOKEY "$evidence/dnf-rpm-before-key.txt"
-    rpm --import "$scratch/dnf-stage.gpg"
+    rpm --import "$scratch/dnf-stage.asc"
     rpm --checksig --verbose "$rpm_file" | tee "$evidence/dnf-rpm-signature.txt"
 
     repository="$scratch/repository"
@@ -304,10 +305,10 @@ baseurl=file://$repository
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=file://$scratch/dnf-stage.gpg
+gpgkey=file://$scratch/dnf-stage.asc
 EOF
     cp "$scratch/repos.d/opaal-stage.repo" "$evidence/dnf-repository.repo"
-    cp "$scratch/dnf-stage.gpg" "$evidence/dnf-public-key.gpg"
+    cp "$scratch/dnf-stage.asc" "$evidence/dnf-public-key.asc"
     cp "$repository/repodata/repomd.xml" "$evidence/dnf-repomd.xml"
     cp "$repository/repodata/repomd.xml.asc" "$evidence/dnf-repomd.xml.asc"
     sha256sum "$rpm_file" "$repository/repodata/repomd.xml" \
