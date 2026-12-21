@@ -92,6 +92,23 @@ class CandidateIdentityTests(unittest.TestCase):
         with self.assertRaises(QualificationError):
             self.extract()
 
+    def test_member_inventory_limit_is_specific_to_formatting_fixtures(self) -> None:
+        limit = 512 if self.kind == "formatting-fixtures" else 256
+        prefix = f"opaal-v{VERSION}-{self.bundle}"
+        members = [tarfile.TarInfo(f"{prefix}/fixture-{index}.opaal")
+                   for index in range(limit + 1)]
+        for member in members:
+            member.mode = 0o644
+
+        self.replace_archive(members, b"")
+        with self.assertRaisesRegex(QualificationError, "invalid member inventory"):
+            self.extract()
+        self.assertFalse((self.root / "extracted").exists())
+
+        self.replace_archive(members[:-1], b"")
+        installed = self.extract()
+        self.assertEqual(len(list(installed.iterdir())), limit)
+
     def test_metadata_expansion_and_oversize_manifest_are_refused_before_extraction(self) -> None:
         prefix = f"opaal-v{VERSION}-{self.bundle}"
         member = tarfile.TarInfo(f"{prefix}/report.opaal")

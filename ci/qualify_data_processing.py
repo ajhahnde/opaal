@@ -65,7 +65,9 @@ def unpack(archive: Path, destination: Path, *, kind: str, version: str,
         require(handle.read(256) == f"{checksum}  {archive.name}\n".encode("ascii"),
                 "archive checksum sidecar differs")
     entries = manifest.get("members")
-    require(isinstance(entries, list) and 0 < len(entries) <= 256, "invalid member inventory")
+    # The source-formatting archive accumulates fixtures across language features.
+    member_limit = 512 if kind == "formatting-fixtures" else 256
+    require(isinstance(entries, list) and 0 < len(entries) <= member_limit, "invalid member inventory")
     require(all(isinstance(entry, dict) and isinstance(entry.get("path"), str)
                 for entry in entries), "invalid member identity")
     expected_members = {entry["path"]: entry for entry in entries}

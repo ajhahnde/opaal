@@ -3364,7 +3364,7 @@
     },
     {
       "path": "ci/qualify_data_processing.py",
-      "sha256": "7ae529fc909ce60b8c79453bc916a82fbe88f23148a9a18713ec1ced738f2647",
+      "sha256": "edcdb32d19aa5bf17ccbcaf0ae3f79ca6e4bc0212dbac5edb25328589e20881a",
       "source_markers": 23,
       "constructors_or_assertions": [
         "command",
@@ -3879,8 +3879,8 @@
     },
     {
       "path": "ci/tests/test_data_processing_candidate.py",
-      "sha256": "e291f0f583dc1e6aee48c0c5b54069f5fc9979bad10a02fbc3b59a8994d5c35f",
-      "source_markers": 23,
+      "sha256": "da7d1e5f57b00490da2f3b889864d5d054032ac447fdf58f12622c76b0299d83",
+      "source_markers": 25,
       "constructors_or_assertions": [
         "extract",
         "package",
@@ -3891,6 +3891,7 @@
         "test_manifest_requires_full_source_identity",
         "test_measurement_worker_preserves_bytes_and_rejects_failed_children",
         "test_member_hash_and_checksum_sidecar_are_each_required",
+        "test_member_inventory_limit_is_specific_to_formatting_fixtures",
         "test_metadata_expansion_and_oversize_manifest_are_refused_before_extraction",
         "test_producer_refuses_duplicate_traversal_and_symlink_inputs",
         "test_traversal_links_duplicates_wrong_modes_and_oversize_members_are_refused",
